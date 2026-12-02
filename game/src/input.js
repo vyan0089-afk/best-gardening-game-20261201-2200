@@ -1,69 +1,66 @@
-// Kebun Senja — input mouse + keyboard (routing klik ke aksi).
-import { CROP_IDS } from './config.js';
-import { hitZones } from './render.js';
+// Kebun Senja v2 — mouse + keyboard. Klik dikembalikan sebagai koordinat logis
+// (kanvas 1280x800), tombol sebagai bitmask yang diambil tiap frame.
 
-function inside(x, y, r) {
-  return r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+import { VIEW_W, VIEW_H } from './config.js';
+
+export const ACTION_CONFIRM = 1;
+export const ACTION_PAUSE = 2;
+export const ACTION_MUTE = 4;
+export const ACTION_RESTART = 8;
+export const ACTION_TOOL_PLANT = 16;
+export const ACTION_TOOL_WATER = 32;
+export const ACTION_TOOL_HARVEST = 64;
+export const ACTION_TOOL_COMPOST = 128;
+export const ACTION_SEED_BASE = 256; // + (0..7) << 9
+
+export function createInput(canvas) {
+  let actions = 0;
+  let clicks = [];
+
+  function toLogical(event) {
+    const rect = canvas.getBoundingClientRect();
+    const x = ((event.clientX - rect.left) / rect.width) * VIEW_W;
+    const y = ((event.clientY - rect.top) / rect.height) * VIEW_H;
+    return { x, y };
+  }
+
+  canvas.addEventListener('click', (event) => {
+    clicks.push(toLogical(event));
+  });
+  canvas.addEventListener('touchstart', (event) => {
+    if (event.touches.length > 0) clicks.push(toLogical(event.touches[0]));
+    event.preventDefault();
+  }, { passive: false });
+
+  window.addEventListener('keydown', (event) => {
+    const k = event.key;
+    if (k === ' ' || k === 'Enter') {
+      actions |= ACTION_CONFIRM;
+      event.preventDefault();
+    } else if (k === 'p' || k === 'P') actions |= ACTION_PAUSE;
+    else if (k === 'm' || k === 'M') actions |= ACTION_MUTE;
+    else if (k === 'r' || k === 'R') actions |= ACTION_RESTART;
+    else if (k === 'q' || k === 'Q') actions |= ACTION_TOOL_PLANT;
+    else if (k === 'w' || k === 'W') actions |= ACTION_TOOL_WATER;
+    else if (k === 'e' || k === 'E') actions |= ACTION_TOOL_HARVEST;
+    else if (k === 'c' || k === 'C') actions |= ACTION_TOOL_COMPOST;
+    else if (k >= '1' && k <= '8') actions |= ACTION_SEED_BASE << (Number(k) - 1);
+  });
+
+  return {
+    takeActions() {
+      const a = actions;
+      actions = 0;
+      return a;
+    },
+    takeClicks() {
+      const c = clicks;
+      clicks = [];
+      return c;
+    },
+  };
 }
 
-export function handleClick(state, x, y, actions) {
-  const z = hitZones(state);
-  if (state.screen === 'title') {
-    if (inside(x, y, z.buttons.start)) actions.startGame();
-    else actions.startGame();
-    return;
-  }
-  if (state.screen === 'summary') {
-    if (inside(x, y, z.buttons.continue)) actions.continueDay();
-    return;
-  }
-  if (state.screen === 'win' || state.screen === 'lose') {
-    if (inside(x, y, z.buttons.restart)) actions.restart();
-    return;
-  }
-  if (state.screen !== 'play' || state.paused) return;
-
-  if (inside(x, y, z.buttons.endDay)) { actions.endDay(); return; }
-  if (inside(x, y, z.buttons.pause)) { actions.togglePause(); return; }
-  if (inside(x, y, z.buttons.mute)) { actions.toggleMute(); return; }
-
-  // Kartu benih: klik kanan kartu = beli 1, klik lainnya = pilih benih.
-  for (const s of z.seeds) {
-    if (inside(x, y, s)) {
-      if (x > s.x + s.w - 70 && y > s.y + 30) actions.buySeed(s.id);
-      else actions.selectTool(s.id);
-      return;
-    }
-  }
-  for (const t of z.tools) {
-    if (inside(x, y, t)) { actions.selectTool(t.id); return; }
-  }
-  for (let i = 0; i < z.beds.length; i++) {
-    if (inside(x, y, z.beds[i])) { actions.applyTool(i); return; }
-  }
-}
-
-export function handleKey(state, key, actions) {
-  const k = key.toLowerCase();
-  if (state.screen === 'title') {
-    if (k === ' ' || k === 'enter') actions.startGame();
-    return;
-  }
-  if (state.screen === 'summary') {
-    if (k === ' ' || k === 'enter') actions.continueDay();
-    return;
-  }
-  if (state.screen === 'win' || state.screen === 'lose') {
-    if (k === 'r') actions.restart();
-    return;
-  }
-  if (state.screen !== 'play') return;
-  if (k === 'p' || k === 'escape') { actions.togglePause(); return; }
-  if (k === 'm') { actions.toggleMute(); return; }
-  if (state.paused) return;
-  if (k >= '1' && k <= '6') { actions.selectTool(CROP_IDS[Number(k) - 1]); return; }
-  if (k === 'w') { actions.selectTool('water'); return; }
-  if (k === 'c') { actions.selectTool('compost'); return; }
-  if (k === 'h') { actions.selectTool('hand'); return; }
-  if (k === ' ') { actions.endDay(); return; }
+export function inRect(x, y, r) {
+  return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
 }
