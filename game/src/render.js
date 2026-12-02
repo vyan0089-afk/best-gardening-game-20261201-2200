@@ -1,73 +1,43 @@
-// Kebun Senja v2 — semua gambar di kanvas 1280x800: langit senja per musim,
-// bedeng, tanaman per tahap, tukang kebun berkaling, panel pasar, HUD, kalender.
-// Tidak ada aset luar: semua digambar dari bentuk dan warna.
+// Kebun Teras Pagi v3 — render: semua gambar di canvas 1280x800 (palet pagi:
+// langit biru-kabut, teras terakota, HUD krem, matahari emas). Bedeng adalah hero.
+import { W, H, COLS, ROWS, LAYOUT, TERRACES, CANS, ENERGY_PER_DAY, seasonForDay } from './config.js';
+import { cropById, CROPS, STAGE_NAMES } from './crops.js';
+import { bedIndex, bedTerrace, bedCol, bedStage, isReady, hasCompanion, seasonOf, weatherToday } from './garden.js';
+import { WEATHER, forecastForDay } from './weather.js';
+import { sellPrice } from './economy.js';
+import { drawPlant, drawCropIcon } from './plants.js';
 
-import {
-  ACHIEVEMENTS, BEDS_EXTRA, BEDS_START, CAN_LEVELS, CROPS, DAYS_TOTAL,
-  ENERGY_PER_DAY, EXPANSION_COST, LAYOUT, MOISTURE_MAX, SEASONS, TARGET_COINS,
-  cropById, seasonOf,
-} from './config.js';
-import { isMature } from './garden.js';
+const FONT = "'Trebuchet MS', Verdana, sans-serif";
 
-export const SCREEN_TITLE = 'title';
-export const SCREEN_PLAY = 'play';
-export const SCREEN_PAUSED = 'paused';
-export const SCREEN_WIN = 'win';
-export const SCREEN_LOSE = 'lose';
-
-const COLS = 6;
-const BED_W = LAYOUT.beds.bedW;
-const BED_H = LAYOUT.beds.bedH;
-const GAP_X = LAYOUT.beds.gapX;
-const GAP_Y = LAYOUT.beds.gapY;
-
-export function bedRect(index) {
-  const col = index % COLS;
-  const row = Math.floor(index / COLS);
+export function bedRect(i) {
+  const t = bedTerrace(i), c = bedCol(i);
   return {
-    x: LAYOUT.beds.x + col * (BED_W + GAP_X),
-    y: LAYOUT.beds.y + row * (BED_H + GAP_Y),
-    w: BED_W,
-    h: BED_H,
+    x: LAYOUT.bedsX + c * (LAYOUT.bedW + LAYOUT.bedGapX),
+    y: LAYOUT.bedsY + t * (LAYOUT.bedH + LAYOUT.bedGapY),
+    w: LAYOUT.bedW, h: LAYOUT.bedH,
   };
 }
 
-export function seedButtonRect(i) {
-  const w = 116;
-  const h = 64;
-  return { x: 158 + i * (w + 6), y: LAYOUT.bottom.y + 24, w, h };
+export function seedRowRect(idx) {
+  return { x: LAYOUT.panelX, y: 154 + idx * 20, w: LAYOUT.panelW, h: 20 };
 }
 
-export const TOOLS = ['plant', 'water', 'harvest', 'compost'];
-export const TOOL_NAMES = { plant: '🌱 Tanam', water: '💧 Siram', harvest: '🧺 Panen', compost: '🍂 Kompos' };
-
-export function toolButtonRect(i) {
-  return { x: 24, y: LAYOUT.bottom.y + 24 + i * 24, w: 126, h: 20 };
+export function toolRects() {
+  return {
+    plant: { x: 250, y: 616, w: 118, h: 46 },
+    water: { x: 376, y: 616, w: 118, h: 46 },
+    harvest: { x: 502, y: 616, w: 118, h: 46 },
+    compost: { x: 628, y: 616, w: 118, h: 46 },
+    endDay: { x: 1080, y: 612, w: 184, h: 56 },
+    pause: { x: 1080, y: 676, w: 88, h: 32 },
+    mute: { x: 1176, y: 676, w: 88, h: 32 },
+    sell: { x: LAYOUT.panelX + 196, y: 496, w: 112, h: 26 },
+    upgrade: { x: LAYOUT.panelX + 196, y: 538, w: 112, h: 26 },
+  };
 }
 
-export function actionRect(id) {
-  if (id === 'endDay') return { x: 1100, y: LAYOUT.bottom.y + 24, w: 156, h: 64 };
-  if (id === 'sellAll') return { x: 1100, y: LAYOUT.bottom.y + 92, w: 156, h: 32 };
-  if (id === 'start') return { x: 490, y: 470, w: 300, h: 72 };
-  if (id === 'restart') return { x: 230, y: 470, w: 300, h: 72 };
-  return { x: 0, y: 0, w: 0, h: 0 };
-}
-
-export function orderRect(i) {
-  return { x: LAYOUT.panel.x + 12, y: LAYOUT.panel.y + 32 + i * 62, w: LAYOUT.panel.w - 24, h: 56 };
-}
-
-export function shopRect(id) {
-  if (id === 'can') return { x: LAYOUT.panel.x + 12, y: LAYOUT.panel.y + 432, w: 232, h: 44 };
-  if (id === 'expansion') return { x: LAYOUT.panel.x + 252, y: LAYOUT.panel.y + 432, w: 232, h: 44 };
-  return { x: 0, y: 0, w: 0, h: 0 };
-}
-
-export function harvestRect(i) {
-  return { x: LAYOUT.panel.x + 12 + (i % 4) * 121, y: LAYOUT.panel.y + 294, w: 115, h: 48 };
-}
-
-// ---- util gambar ----
+export function startRect() { return { x: 490, y: 468, w: 300, h: 58 }; }
+export function againRect() { return { x: 490, y: 520, w: 300, h: 58 }; }
 
 function rr(ctx, x, y, w, h, r) {
   ctx.beginPath();
@@ -79,662 +49,433 @@ function rr(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-function circle(ctx, x, y, r) {
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fill();
-}
-
-function ellipse(ctx, x, y, rx, ry) {
-  ctx.beginPath();
-  ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
-  ctx.fill();
-}
-
-function text(ctx, str, x, y, size, color, align = 'left', bold = false) {
+function text(ctx, s, x, y, size, color, bold = false, align = 'left') {
   ctx.fillStyle = color;
-  ctx.font = `${bold ? 'bold ' : ''}${size}px system-ui, sans-serif`;
+  ctx.font = `${bold ? 'bold ' : ''}${size}px ${FONT}`;
   ctx.textAlign = align;
   ctx.textBaseline = 'alphabetic';
-  ctx.fillText(str, x, y);
+  ctx.fillText(s, x, y);
 }
 
-function lerpColor(a, b, t) {
-  const pa = [parseInt(a.slice(1, 3), 16), parseInt(a.slice(3, 5), 16), parseInt(a.slice(5, 7), 16)];
-  const pb = [parseInt(b.slice(1, 3), 16), parseInt(b.slice(3, 5), 16), parseInt(b.slice(5, 7), 16)];
-  const c = pa.map((v, i) => Math.round(v + (pb[i] - v) * t));
-  return `rgb(${c[0]},${c[1]},${c[2]})`;
-}
-
-// ---- langit ----
-
-function drawSky(ctx, season, t, weather) {
-  const s = SEASONS[season];
-  const g = ctx.createLinearGradient(0, 0, 0, 180);
-  g.addColorStop(0, s.skyTop);
-  g.addColorStop(0.55, s.skyMid);
-  g.addColorStop(1, s.skyBot);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 1280, 180);
-  // Matahari rendah (identitas senja).
-  const sunX = 1050;
-  const sunY = 92;
-  ctx.fillStyle = s.sun;
-  circle(ctx, sunX, sunY, 34);
-  ctx.strokeStyle = 'rgba(255,243,176,0.55)';
-  ctx.lineWidth = 3;
-  for (let i = 0; i < 8; i += 1) {
-    const a = (i / 8) * Math.PI * 2 + t * 0.05;
-    ctx.beginPath();
-    ctx.moveTo(sunX + Math.cos(a) * 42, sunY + Math.sin(a) * 42);
-    ctx.lineTo(sunX + Math.cos(a) * 56, sunY + Math.sin(a) * 56);
-    ctx.stroke();
-  }
+function drawBackground(ctx, state, t) {
+  const season = seasonOf(state);
+  const sky = ctx.createLinearGradient(0, 0, 0, 620);
+  if (season.name === 'Kemarau') { sky.addColorStop(0, '#ffe0a3'); sky.addColorStop(0.55, '#ffd194'); sky.addColorStop(1, '#f7b267'); }
+  else if (season.name === 'Musim Hujan') { sky.addColorStop(0, '#a8c4d8'); sky.addColorStop(0.55, '#c9d9e2'); sky.addColorStop(1, '#e8ddba'); }
+  else { sky.addColorStop(0, '#b8d4e8'); sky.addColorStop(0.55, '#dfe9c9'); sky.addColorStop(1, '#f7cf8a'); }
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, H);
+  // Matahari pagi rendah + sinar.
+  const sunX = 1080, sunY = 92;
+  ctx.fillStyle = 'rgba(255, 214, 106, 0.35)';
+  ctx.beginPath(); ctx.arc(sunX, sunY, 66, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#ffd76a';
+  ctx.beginPath(); ctx.arc(sunX, sunY, 42, 0, Math.PI * 2); ctx.fill();
+  // Pegunungan berlapis + kabut.
+  ctx.fillStyle = '#8aa8b8';
+  ctx.beginPath(); ctx.moveTo(0, 330);
+  for (let x = 0; x <= W; x += 80) ctx.lineTo(x, 300 + Math.sin(x * 0.01 + 2) * 28);
+  ctx.lineTo(W, 620); ctx.lineTo(0, 620); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#6f8f7a';
+  ctx.beginPath(); ctx.moveTo(0, 420);
+  for (let x = 0; x <= W; x += 64) ctx.lineTo(x, 400 + Math.sin(x * 0.013 + 5) * 22);
+  ctx.lineTo(W, 620); ctx.lineTo(0, 620); ctx.closePath(); ctx.fill();
   // Awan bergerak pelan.
   ctx.fillStyle = 'rgba(255,255,255,0.75)';
-  const clouds = [[180, 40, 1], [520, 70, 0.7], [820, 34, 0.9], [240, 96, 0.6], [680, 100, 0.5]];
-  for (const [cx, cy, sc] of clouds) {
-    const x = ((cx + t * 6 * sc) % 1400) - 60;
-    ellipse(ctx, x, cy, 46 * sc, 13 * sc);
-    ellipse(ctx, x + 26 * sc, cy + 4, 34 * sc, 11 * sc);
-    ellipse(ctx, x - 28 * sc, cy + 5, 30 * sc, 10 * sc);
+  for (let i = 0; i < 4; i += 1) {
+    const cx = ((i * 340 + t * 0.05) % 1400) - 60;
+    const cy = 70 + i * 34;
+    ctx.beginPath(); ctx.ellipse(cx, cy, 52, 14, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(cx + 34, cy + 6, 38, 11, 0, 0, Math.PI * 2); ctx.fill();
   }
-  // Bukit jauh.
-  ctx.fillStyle = s.hill;
-  ctx.beginPath();
-  ctx.moveTo(0, 180);
-  ctx.quadraticCurveTo(200, 118, 420, 168);
-  ctx.quadraticCurveTo(640, 205, 860, 150);
-  ctx.quadraticCurveTo(1080, 105, 1280, 165);
-  ctx.lineTo(1280, 180);
-  ctx.closePath();
-  ctx.fill();
-  // Burung.
-  ctx.strokeStyle = 'rgba(60,40,60,0.7)';
-  ctx.lineWidth = 2;
-  for (let i = 0; i < 3; i += 1) {
-    const bx = ((300 + i * 170 + t * 12) % 1350) - 40;
-    const by = 52 + i * 18 + Math.sin(t * 2 + i) * 4;
-    ctx.beginPath();
-    ctx.moveTo(bx - 8, by);
-    ctx.quadraticCurveTo(bx, by - 6, bx + 8, by);
-    ctx.stroke();
-  }
-  // Hujan.
-  if (weather === 'hujan') {
-    ctx.strokeStyle = 'rgba(200,220,255,0.7)';
-    ctx.lineWidth = 2;
-    for (let i = 0; i < 60; i += 1) {
-      const rx = (i * 53 + 31) % 1280;
-      const ry = (i * 97 + t * 420) % 200;
-      ctx.beginPath();
-      ctx.moveTo(rx, ry);
-      ctx.lineTo(rx - 4, ry + 16);
-      ctx.stroke();
-    }
-  }
+  // Kabut pagi di atas teras.
+  ctx.fillStyle = 'rgba(255,255,255,0.28)';
+  ctx.fillRect(0, 540, W, 26);
 }
 
-// ---- HUD + kalender ----
-
-function drawHud(ctx, s, best) {
-  ctx.fillStyle = 'rgba(43,24,48,0.88)';
-  ctx.fillRect(0, 0, 1280, 56);
-  text(ctx, 'KEBUN SENJA', 24, 38, 28, '#ffd98a', 'left', true);
-  text(ctx, 'Taman Pasar Musim', 238, 38, 15, '#f5c6d6');
-  text(ctx, `Koin ${s.coins}`, 470, 38, 22, '#ffe066', 'left', true);
-  text(ctx, `Energi ${s.energy}/${ENERGY_PER_DAY}`, 600, 38, 20, '#a8e6a1');
-  text(ctx, `Hari ${s.day}/21`, 760, 38, 20, '#ffffff');
-  const season = SEASONS[seasonOf(s.day)];
-  text(ctx, `${season.name} • ${s.weather}`, 880, 38, 20, '#ffd6e8');
-  // Progress ke target.
-  const pw = 150;
-  const px = 1106;
-  ctx.fillStyle = 'rgba(255,255,255,0.18)';
-  rr(ctx, px, 20, pw, 16, 8);
-  ctx.fill();
-  ctx.fillStyle = '#ffd233';
-  rr(ctx, px, 20, Math.min(pw, (pw * s.coins) / TARGET_COINS), 16, 8);
-  ctx.fill();
-  text(ctx, `${s.coins}/${TARGET_COINS}`, px + pw / 2, 33, 12, '#2b1830', 'center', true);
-}
-
-function drawCalendar(ctx, s) {
-  const c = LAYOUT.calendar;
-  const cw = c.w / DAYS_TOTAL;
-  for (let d = 1; d <= DAYS_TOTAL; d += 1) {
-    const x = c.x + (d - 1) * cw;
-    const season = seasonOf(d);
-    ctx.fillStyle = season === 0 ? '#8fbf6f' : season === 1 ? '#e8963c' : '#6f8fbf';
-    if (d === s.day) ctx.fillStyle = '#ffd233';
-    rr(ctx, x + 1, c.y, cw - 2, c.h, 5);
-    ctx.fill();
-    text(ctx, String(d), x + cw / 2, c.y + 24, 13, d === s.day ? '#2b1830' : '#ffffff', 'center', d === s.day);
-    if (d === DAYS_TOTAL) text(ctx, '★', x + cw / 2, c.y + 12, 10, '#2b1830', 'center', true);
-  }
-  // Nama musim sudah ada di HUD ("Semi • cerah") — tidak ditulis lagi di sini
-  // supaya tidak menabrak bar HUD.
-}
-
-// ---- tanaman ----
-
-function drawLeaves(ctx, x, y, size, color, sway) {
-  ctx.fillStyle = color;
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(sway);
-  ellipse(ctx, -size * 0.45, -size * 0.2, size * 0.5, size * 0.22);
-  ellipse(ctx, size * 0.45, -size * 0.2, size * 0.5, size * 0.22);
-  ellipse(ctx, 0, -size * 0.45, size * 0.28, size * 0.5);
-  ctx.restore();
-}
-
-function drawPlant(ctx, crop, growth, x, y, size, t, mature) {
-  const stage = mature ? 3 : Math.min(3, Math.floor((growth / crop.days) * 4));
-  const sway = Math.sin(t * 1.6 + x * 0.05) * 0.06;
-  const soilY = y;
-  ctx.strokeStyle = '#2f7d33';
-  ctx.lineWidth = 3;
-  if (stage === 0) {
-    // Kecambah: dua daun kecil.
-    ctx.strokeStyle = '#3f9e4d';
-    ctx.beginPath();
-    ctx.moveTo(x, soilY);
-    ctx.lineTo(x, soilY - size * 0.35);
-    ctx.stroke();
-    drawLeaves(ctx, x, soilY - size * 0.35, size * 0.45, crop.leaf, sway);
-    return;
-  }
-  // Batang.
-  const stemH = size * (0.5 + stage * 0.3);
-  ctx.beginPath();
-  ctx.moveTo(x, soilY);
-  ctx.quadraticCurveTo(x + sway * 20, soilY - stemH * 0.6, x + sway * 30, soilY - stemH);
-  ctx.stroke();
-  drawLeaves(ctx, x, soilY - stemH * 0.55, size * 0.7, crop.leaf, sway);
-  if (stage === 1) return;
-  if (stage === 2) {
-    // Kuncup / bunga muda.
-    ctx.fillStyle = crop.fruit;
-    ctx.globalAlpha = 0.85;
-    circle(ctx, x + sway * 30, soilY - stemH - 4, size * 0.14);
-    circle(ctx, x + sway * 30 - size * 0.2, soilY - stemH + 2, size * 0.1);
-    ctx.globalAlpha = 1;
-    return;
-  }
-  // Berbuah / matang.
-  ctx.fillStyle = crop.fruit;
-  if (crop.id === 'wortel') {
-    ctx.fillStyle = '#ff8c2f';
-    ctx.beginPath();
-    ctx.moveTo(x - 9, soilY - 2);
-    ctx.lineTo(x + 9, soilY - 2);
-    ctx.lineTo(x, soilY + 8);
-    ctx.closePath();
-    ctx.fill();
-    drawLeaves(ctx, x, soilY - stemH * 0.7, size * 0.8, crop.leaf, sway);
-  } else if (crop.id === 'bunga') {
-    const fx = x + sway * 30;
-    const fy = soilY - stemH - 6;
-    for (let i = 0; i < 8; i += 1) {
-      const a = (i / 8) * Math.PI * 2;
-      ellipse(ctx, fx + Math.cos(a) * size * 0.32, fy + Math.sin(a) * size * 0.32, size * 0.2, size * 0.11);
-    }
-    ctx.fillStyle = '#6b4226';
-    circle(ctx, fx, fy, size * 0.2);
-  } else if (crop.id === 'labu') {
-    ellipse(ctx, x, soilY - 10, size * 0.42, size * 0.34);
-    ctx.strokeStyle = '#e05e00';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.ellipse(x, soilY - 10, size * 0.22, size * 0.34, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.strokeStyle = '#2f7d33';
-    ctx.beginPath();
-    ctx.moveTo(x, soilY - 22);
-    ctx.quadraticCurveTo(x + 4, soilY - 30, x + 10, soilY - 28);
-    ctx.stroke();
-  } else if (crop.id === 'bayam') {
-    drawLeaves(ctx, x, soilY - stemH * 0.6, size * 1.05, crop.leaf, sway);
-    drawLeaves(ctx, x, soilY - stemH * 0.35, size * 0.85, '#7ed957', -sway);
-  } else if (crop.id === 'stroberi') {
-    drawLeaves(ctx, x, soilY - stemH * 0.5, size * 0.8, crop.leaf, sway);
-    circle(ctx, x - 10, soilY - 12, 6);
-    circle(ctx, x + 9, soilY - 8, 6);
-    circle(ctx, x, soilY - 18, 5);
-    ctx.fillStyle = '#ffffff';
-    circle(ctx, x - 11, soilY - 13, 1.5);
-    circle(ctx, x + 8, soilY - 9, 1.5);
-  } else if (crop.id === 'terong') {
-    ellipse(ctx, x - 8, soilY - 14, 7, 11);
-    ellipse(ctx, x + 8, soilY - 10, 7, 11);
-    ctx.fillStyle = '#9b6dd6';
-    ellipse(ctx, x, soilY - 20, 7, 10);
-  } else if (crop.id === 'tomat') {
-    circle(ctx, x - 11, soilY - 12, 7);
-    circle(ctx, x + 10, soilY - 16, 7);
-    circle(ctx, x, soilY - 24, 6);
-  } else if (crop.id === 'cabai') {
-    ctx.fillStyle = '#d32f2f';
-    ctx.save();
-    ctx.translate(x - 10, soilY - 14);
-    ctx.rotate(-0.5);
-    ellipse(ctx, 0, 0, 4, 11);
-    ctx.restore();
-    ctx.save();
-    ctx.translate(x + 9, soilY - 12);
-    ctx.rotate(0.5);
-    ellipse(ctx, 0, 0, 4, 11);
-    ctx.restore();
-  }
-  if (mature) {
-    // Kilau emas tanaman matang.
-    ctx.strokeStyle = 'rgba(255,210,51,0.9)';
-    ctx.lineWidth = 2;
-    for (let i = 0; i < 4; i += 1) {
-      const a = t * 2 + (i * Math.PI) / 2;
-      const sx = x + Math.cos(a) * (size * 0.55);
-      const sy = soilY - size * 0.5 + Math.sin(a) * (size * 0.4);
-      ctx.beginPath();
-      ctx.moveTo(sx - 4, sy);
-      ctx.lineTo(sx + 4, sy);
-      ctx.moveTo(sx, sy - 4);
-      ctx.lineTo(sx, sy + 4);
-      ctx.stroke();
-    }
-  }
-}
-
-function drawPest(ctx, pest, x, y, t) {
-  const wob = Math.sin(t * 4 + x) * 3;
-  if (pest === 'ulat') {
-    ctx.fillStyle = '#7ed957';
-    circle(ctx, x - 10 + wob, y, 7);
-    circle(ctx, x + wob, y - 2, 8);
-    circle(ctx, x + 10 + wob, y, 7);
-    ctx.fillStyle = '#1b1b1b';
-    circle(ctx, x + 12 + wob, y - 4, 1.8);
-    circle(ctx, x + 12 + wob, y + 1, 1.8);
-  } else {
-    ctx.fillStyle = '#c9a06a';
-    ellipse(ctx, x, y - 4, 11, 9);
-    ctx.strokeStyle = '#8a6a3f';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(x, y - 4, 5, 0, Math.PI * 1.5);
-    ctx.stroke();
-    ctx.fillStyle = '#d8c9a8';
-    ellipse(ctx, x + 10, y + 2, 8, 4);
-  }
-}
-
-// ---- bedeng ----
-
-function drawBeds(ctx, s, t, selectedBed) {
-  const n = s.expansion ? BEDS_START + BEDS_EXTRA : BEDS_START;
-  for (let i = 0; i < BEDS_START + BEDS_EXTRA; i += 1) {
+function drawBeds(ctx, state, t) {
+  for (let i = 0; i < state.beds.length; i += 1) {
+    const bed = state.beds[i];
     const r = bedRect(i);
-    const bed = s.beds[i];
-    const locked = i >= n;
-    // Kayu bedeng.
-    ctx.fillStyle = locked ? '#4a3a2c' : '#7a5230';
-    rr(ctx, r.x, r.y, r.w, r.h, 10);
+    const terr = TERRACES[bedTerrace(i)];
+    // Dinding teras terakota di bawah bedeng.
+    ctx.fillStyle = '#a5551f';
+    rr(ctx, r.x - 4, r.y + 100, r.w + 8, 18, 5);
     ctx.fill();
-    // Tanah: makin basah makin gelap.
-    const soilColor = lerpColor('#c08d5a', '#6e4a2c', bed.moisture / 3);
-    ctx.fillStyle = locked ? '#3a2c1e' : soilColor;
-    rr(ctx, r.x + 5, r.y + 5, r.w - 10, r.h - 10, 8);
+    ctx.fillStyle = '#c97a3f';
+    rr(ctx, r.x - 4, r.y + 100, r.w + 8, 6, 5);
     ctx.fill();
-    if (locked) {
-      ctx.fillStyle = '#ffd233';
-      text(ctx, '🔒', r.x + r.w / 2, r.y + r.h / 2 + 4, 26, '#ffd233', 'center');
-      text(ctx, '150 koin', r.x + r.w / 2, r.y + r.h - 14, 13, '#ffffff', 'center', true);
-      continue;
-    }
-    // Garis tanam.
-    ctx.strokeStyle = 'rgba(0,0,0,0.18)';
+    text(ctx, terr.name, r.x + 6, r.y + 113, 11, '#fff2dd', true);
+    // Tanah: makin gelap makin lembap.
+    const wet = bed.moisture / 4;
+    ctx.fillStyle = wet > 0.66 ? '#4e2e14' : wet > 0.33 ? '#5f3a1a' : wet > 0 ? '#6e4520' : '#7a4a26';
+    rr(ctx, r.x, r.y, r.w, 100, 10);
+    ctx.fill();
+    ctx.strokeStyle = '#3d2410';
     ctx.lineWidth = 2;
-    for (let gy = 0; gy < 3; gy += 1) {
-      ctx.beginPath();
-      ctx.moveTo(r.x + 10, r.y + 34 + gy * 34);
-      ctx.lineTo(r.x + r.w - 10, r.y + 34 + gy * 34);
-      ctx.stroke();
+    ctx.stroke();
+    // Garis alur tanah.
+    ctx.strokeStyle = 'rgba(0,0,0,0.18)';
+    ctx.lineWidth = 1;
+    for (let gy = r.y + 22; gy < r.y + 96; gy += 20) {
+      ctx.beginPath(); ctx.moveTo(r.x + 8, gy); ctx.lineTo(r.x + r.w - 8, gy); ctx.stroke();
     }
+    // Kesuburan: titik hijau di kanan atas.
+    for (let f = 0; f < bed.fertility; f += 1) {
+      ctx.fillStyle = '#7ed07a';
+      ctx.beginPath(); ctx.arc(r.x + r.w - 12 - f * 12, r.y + 10, 4, 0, Math.PI * 2); ctx.fill();
+    }
+    // Kelembapan: tetes biru di kiri bawah.
+    for (let m = 0; m < bed.moisture; m += 1) {
+      ctx.fillStyle = '#5aa9e6';
+      ctx.beginPath(); ctx.arc(r.x + 12 + m * 11, r.y + 92, 3.5, 0, Math.PI * 2); ctx.fill();
+    }
+    // Tanaman.
     if (bed.crop) {
       const crop = cropById(bed.crop);
-      drawPlant(ctx, crop, bed.growth, r.x + r.w / 2, r.y + r.h - 26, 34, t, isMature(bed));
-      if (isMature(bed)) {
-        ctx.fillStyle = '#ffd233';
-        rr(ctx, r.x + r.w / 2 - 34, r.y + 6, 68, 20, 10);
+      const stage = bedStage(state, bed);
+      // Cincin pendamping (hijau lembut) bila tetangga pendamping aktif.
+      if (hasCompanion(state, i)) {
+        ctx.strokeStyle = 'rgba(126, 208, 122, 0.8)';
+        ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(r.x + r.w / 2, r.y + 62, 34, 0, Math.PI * 2); ctx.stroke();
+      }
+      drawPlant(ctx, crop, stage, r.x + r.w / 2, r.y + 88, 104, t + i * 7);
+      // Label tahap kecil (tidak digambar bila sudah SIAP PANEN — pil PANEN! sudah menandainya).
+      if (stage < 5) text(ctx, STAGE_NAMES[stage], r.x + r.w / 2, r.y + 16, 10, 'rgba(255,248,231,0.9)', false, 'center');
+      if (isReady(state, bed)) {
+        ctx.fillStyle = '#ffd76a';
+        rr(ctx, r.x + r.w / 2 - 34, r.y - 12, 68, 20, 9);
         ctx.fill();
-        text(ctx, 'PANEN!', r.x + r.w / 2, r.y + 21, 13, '#2b1830', 'center', true);
+        ctx.strokeStyle = '#8a5a00';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        text(ctx, 'PANEN!', r.x + r.w / 2, r.y + 3, 12, '#5b3a00', true, 'center');
+      }
+      if (bed.bee) {
+        ctx.fillStyle = '#ffd43b';
+        ctx.beginPath(); ctx.arc(r.x + r.w - 16, r.y + 24 + Math.sin(t * 0.1 + i) * 3, 5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#3a2c00';
+        ctx.fillRect(r.x + r.w - 19, r.y + 22 + Math.sin(t * 0.1 + i) * 3, 6, 2);
       }
     } else {
-      text(ctx, '+', r.x + r.w / 2, r.y + r.h / 2 + 8, 30, 'rgba(255,255,255,0.5)', 'center');
+      text(ctx, 'kosong', r.x + r.w / 2, r.y + 54, 12, 'rgba(255,248,231,0.45)', false, 'center');
     }
-    if (bed.pest) drawPest(ctx, bed.pest, r.x + r.w - 22, r.y + r.h - 34, t);
-    // Indikator kelembapan (tetes) + kesuburan (daun).
-    for (let m = 0; m < MOISTURE_MAX; m += 1) {
-      ctx.fillStyle = m < bed.moisture ? '#5db8ff' : 'rgba(255,255,255,0.3)';
-      circle(ctx, r.x + 14 + m * 11, r.y + r.h - 12, 4);
+    // Hama.
+    if (bed.pest) {
+      const px = r.x + r.w - 22, py = r.y + 46 + Math.sin(t * 0.08 + i) * 2;
+      ctx.fillStyle = bed.pest === 'ulat' ? '#7ed07a' : '#b08968';
+      ctx.beginPath(); ctx.ellipse(px, py, 9, 5, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#222';
+      ctx.beginPath(); ctx.arc(px + 5, py - 1, 1.5, 0, Math.PI * 2); ctx.fill();
+      text(ctx, bed.pest === 'ulat' ? 'ULAT!' : 'SIPUT!', px, py - 10, 10, '#fff', true, 'center');
     }
-    for (let f = 0; f < 2; f += 1) {
-      ctx.fillStyle = f < bed.fertility ? '#7ed957' : 'rgba(255,255,255,0.25)';
-      ellipse(ctx, r.x + r.w - 16 - f * 12, r.y + r.h - 12, 5, 3);
-    }
-    if (selectedBed === i) {
-      ctx.strokeStyle = '#ffd233';
+    // Bedeng terpilih: garis kuning.
+    if (state.selectedBed === i) {
+      ctx.strokeStyle = '#ffd76a';
       ctx.lineWidth = 3;
-      rr(ctx, r.x - 2, r.y - 2, r.w + 4, r.h + 4, 12);
+      rr(ctx, r.x - 2, r.y - 2, r.w + 4, 104, 10);
       ctx.stroke();
     }
   }
 }
 
-// ---- tukang kebun + jalur ----
-
-function drawPath(ctx, s, t) {
-  const p = LAYOUT.path;
-  ctx.fillStyle = '#a9804e';
-  rr(ctx, p.x, p.y, p.w, p.h, 10);
-  ctx.fill();
-  ctx.fillStyle = '#8a6a3f';
-  for (let i = 0; i < 8; i += 1) {
-    ellipse(ctx, p.x + 160 + i * 68, p.y + p.h - 8, 14, 5);
-  }
-  // Lampion.
-  for (let i = 0; i < 3; i += 1) {
-    const lx = p.x + 200 + i * 180;
-    ctx.strokeStyle = '#5a3a22';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(lx, p.y);
-    ctx.lineTo(lx, p.y + 14);
-    ctx.stroke();
-    ctx.fillStyle = '#ff9d5c';
-    ellipse(ctx, lx, p.y + 26, 10, 13);
-    ctx.fillStyle = 'rgba(255,210,100,0.5)';
-    ellipse(ctx, lx, p.y + 26, 18, 20);
-  }
-  // Kunang-kunang.
-  for (let i = 0; i < 8; i += 1) {
-    const fx = p.x + 150 + ((i * 173 + Math.sin(t * 0.7 + i * 2) * 30) % 540);
-    const fy = p.y + 12 + ((i * 47 + Math.cos(t * 0.9 + i) * 12) % 50);
-    ctx.fillStyle = `rgba(255,240,150,${0.4 + 0.5 * Math.abs(Math.sin(t * 2 + i * 1.7))})`;
-    circle(ctx, fx, fy, 2.5);
-  }
-  drawGardener(ctx, p.x + 62, p.y + p.h - 6, t, s.canLevel);
-}
-
-function drawGardener(ctx, x, y, t, canLevel) {
-  const bob = Math.sin(t * 2) * 2;
+function drawGardener(ctx, state, t) {
+  const x = 96, y = 788;
   // Bayangan.
-  ctx.fillStyle = 'rgba(0,0,0,0.25)';
-  ellipse(ctx, x, y, 34, 7);
-  // Kaki.
-  ctx.fillStyle = '#5a3a22';
-  ctx.fillRect(x - 14, y - 22, 10, 20);
-  ctx.fillRect(x + 4, y - 22, 10, 20);
-  // Badan (kemeja kotak-kotak senja).
-  ctx.fillStyle = '#c65d3b';
-  rr(ctx, x - 20, y - 58 + bob, 40, 38, 8);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,0.25)';
-  ctx.fillRect(x - 20, y - 44 + bob, 40, 5);
-  ctx.fillRect(x - 20, y - 32 + bob, 40, 5);
-  // Lengan ke kaleng.
-  ctx.strokeStyle = '#e8b88a';
-  ctx.lineWidth = 7;
-  ctx.beginPath();
-  ctx.moveTo(x + 14, y - 50 + bob);
-  ctx.lineTo(x + 34, y - 34 + bob);
-  ctx.stroke();
+  ctx.fillStyle = 'rgba(0,0,0,0.18)';
+  ctx.beginPath(); ctx.ellipse(x, y - 4, 46, 8, 0, 0, Math.PI * 2); ctx.fill();
+  // Badan + kaki.
+  ctx.fillStyle = '#3a6ea5';
+  rr(ctx, x - 20, y - 96, 40, 62, 10); ctx.fill();
+  ctx.fillStyle = '#5b3a1e';
+  ctx.fillRect(x - 18, y - 36, 14, 34);
+  ctx.fillRect(x + 4, y - 36, 14, 34);
+  // Lengan memegang kaleng.
+  ctx.strokeStyle = '#3a6ea5';
+  ctx.lineWidth = 10;
+  ctx.beginPath(); ctx.moveTo(x + 14, y - 84); ctx.lineTo(x + 44, y - 66); ctx.stroke();
   // Kepala + topi jerami.
-  ctx.fillStyle = '#e8b88a';
-  circle(ctx, x, y - 66 + bob, 13);
-  ctx.fillStyle = '#e8c85a';
-  ellipse(ctx, x, y - 74 + bob, 24, 6);
-  ellipse(ctx, x, y - 78 + bob, 13, 7);
-  ctx.fillStyle = '#8a6a3f';
-  ctx.fillRect(x - 13, y - 80 + bob, 26, 3);
-  // Kaleng penyiram di tangan.
-  const canX = x + 44;
-  const canY = y - 34 + bob;
-  ctx.fillStyle = canLevel === 2 ? '#c0c8d8' : canLevel === 1 ? '#d08a4a' : '#7a9a5b';
-  rr(ctx, canX - 12, canY - 10, 24, 20, 4);
-  ctx.fill();
-  ctx.strokeStyle = '#5a5a5a';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(canX + 12, canY - 6);
-  ctx.lineTo(canX + 26, canY - 16);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(canX - 12, canY - 8);
-  ctx.quadraticCurveTo(canX - 22, canY - 16, canX - 16, canY - 20);
-  ctx.stroke();
-  // Tetes air dari kaleng.
-  ctx.fillStyle = '#5db8ff';
-  for (let i = 0; i < 3; i += 1) {
-    const dy = ((t * 60 + i * 14) % 34);
-    circle(ctx, canX + 28, canY - 14 + dy, 2.5);
-  }
-  text(ctx, CAN_LEVELS[canLevel].name, x, y + 16, 11, '#ffffff', 'center', true);
+  ctx.fillStyle = '#f2c9a0';
+  ctx.beginPath(); ctx.arc(x, y - 108, 15, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#e8c15a';
+  ctx.beginPath(); ctx.ellipse(x, y - 116, 30, 8, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(x, y - 120, 12, Math.PI, 0); ctx.fill();
+  // Kaleng penyiram di tangan (SELALU terlihat — kriteria 1).
+  ctx.fillStyle = '#9aa5b1';
+  rr(ctx, x + 40, y - 78, 30, 22, 5); ctx.fill();
+  ctx.fillStyle = '#7d8a96';
+  ctx.beginPath(); ctx.moveTo(x + 68, y - 72); ctx.lineTo(x + 88, y - 60); ctx.lineTo(x + 86, y - 54); ctx.lineTo(x + 66, y - 64); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#5aa9e6';
+  ctx.beginPath(); ctx.arc(x + 90, y - 58, 3, 0, Math.PI * 2); ctx.fill();
+  text(ctx, CANS[state.canLevel].name, x + 56, y - 84, 11, '#4a2c14', true);
 }
 
-// ---- panel kanan: pasar, harga, panen, toko, pencapaian ----
+function drawHUD(ctx, state) {
+  // Bar atas krem.
+  ctx.fillStyle = '#fff8e7';
+  ctx.fillRect(0, 0, W, 64);
+  ctx.fillStyle = '#d9c49a';
+  ctx.fillRect(0, 62, W, 2);
+  text(ctx, 'KEBUN TERAS PAGI', 16, 26, 22, '#4a2c14', true);
+  text(ctx, 'Koin ' + state.coins, 250, 26, 17, '#8a5a00', true);
+  text(ctx, `Target ${state.coins}/${state.target}`, 250, 48, 12, '#4a2c14');
+  text(ctx, `Energi ${state.energy}/${ENERGY_PER_DAY}`, 400, 26, 17, '#2f7d33', true);
+  text(ctx, `Hari ${Math.min(state.day, state.daysTotal)}/${state.daysTotal} · ${seasonOf(state).name}`, 400, 48, 12, '#4a2c14');
+  // Bar progres target.
+  ctx.fillStyle = '#e8dcc0';
+  rr(ctx, 560, 14, 150, 14, 7); ctx.fill();
+  ctx.fillStyle = '#2f9e44';
+  rr(ctx, 560, 14, Math.min(150, (150 * state.coins) / state.target), 14, 7); ctx.fill();
+  text(ctx, `${Math.min(100, Math.round((100 * state.coins) / state.target))}%`, 716, 26, 12, '#4a2c14', true);
+  // Cuaca hari ini + ramalan 2 hari.
+  const wToday = WEATHER[weatherToday(state)];
+  const fc = forecastForDay(state.weather, state.day);
+  text(ctx, `Cuaca: ${wToday.name}`, 760, 26, 15, '#2b5a7a', true);
+  text(ctx, `Besok: ${WEATHER[fc[0]].name} · Lusa: ${WEATHER[fc[1]].name}`, 760, 48, 12, '#4a2c14');
+  text(ctx, state.muted ? 'Suara: MATI (M)' : 'Suara: HIDUP (M)', 1080, 26, 13, '#4a2c14');
+  text(ctx, state.paused ? 'JEDA (P)' : 'Jalan (P = jeda)', 1080, 48, 12, '#4a2c14');
+}
 
-function drawPanel(ctx, s, t, ui) {
-  const p = LAYOUT.panel;
-  ctx.fillStyle = 'rgba(43,24,48,0.82)';
-  rr(ctx, p.x, p.y, p.w, p.h, 14);
-  ctx.fill();
-  ctx.fillStyle = '#ffd98a';
-  text(ctx, 'PASAR MUSIM — pesanan berdeadline (hadiah 1,5×)', p.x + 12, p.y + 22, 15, '#ffd98a', 'left', true);
-  // Pesanan.
-  for (let i = 0; i < s.orders.length; i += 1) {
-    const o = s.orders[i];
-    const r = orderRect(i);
-    const crop = cropById(o.crop);
-    const have = s.harvest[o.crop] ?? 0;
-    const done = have >= o.qty;
-    ctx.fillStyle = done ? 'rgba(126,217,87,0.25)' : 'rgba(255,255,255,0.08)';
-    rr(ctx, r.x, r.y, r.w, r.h, 8);
-    ctx.fill();
-    ctx.fillStyle = crop.fruit;
-    circle(ctx, r.x + 22, r.y + 28, 11);
-    text(ctx, `${crop.name} ×${o.qty}`, r.x + 42, r.y + 24, 16, '#ffffff', 'left', true);
-    text(ctx, `deadline hari ${o.deadline} • punya ${have}`, r.x + 42, r.y + 44, 12, '#e8d5e0');
-    text(ctx, done ? '✓ PENUHI' : `+${o.reward}`, r.x + r.w - 12, r.y + 32, 16, done ? '#7ed957' : '#ffd233', 'right', true);
+function drawRightPanel(ctx, state) {
+  const x = LAYOUT.panelX, w = LAYOUT.panelW;
+  ctx.fillStyle = '#fff8e7';
+  rr(ctx, x, 76, w, 508, 10); ctx.fill();
+  ctx.strokeStyle = '#d9c49a';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  // Kalender musim (kriteria 1: kalender di layar) — 21 sel, 3 pita musim.
+  text(ctx, 'KALENDER MUSIM', x + 12, 96, 13, '#4a2c14', true);
+  const calX = x + 12, calY = 104, cellW = 13.4;
+  for (let d = 1; d <= 21; d += 1) {
+    const s = seasonForDay(d);
+    ctx.fillStyle = d === state.day ? '#ffd76a' : s.color;
+    ctx.fillRect(calX + (d - 1) * cellW, calY, cellW - 1, 16);
+    if (d === state.day) { ctx.strokeStyle = '#8a5a00'; ctx.lineWidth = 2; ctx.strokeRect(calX + (d - 1) * cellW, calY, cellW - 1, 16); }
   }
-  // Inventaris panen (klik untuk jual per jenis).
-  text(ctx, 'PANEN — klik untuk jual', p.x + 12, p.y + 286, 13, '#ffd98a', 'left', true);
-  const ids = CROPS.map((c) => c.id).filter((id) => (s.harvest[id] ?? 0) > 0);
-  for (let i = 0; i < 4; i += 1) {
-    const r = harvestRect(i);
-    ctx.fillStyle = 'rgba(255,255,255,0.08)';
-    rr(ctx, r.x, r.y, r.w, r.h, 8);
-    ctx.fill();
-    const id = ids[i];
-    if (id) {
-      const crop = cropById(id);
-      ctx.fillStyle = crop.fruit;
-      circle(ctx, r.x + 16, r.y + 24, 9);
-      text(ctx, `${crop.name} ×${s.harvest[id]}`, r.x + 30, r.y + 21, 13, '#ffffff', 'left', true);
-      text(ctx, `jual ${priceOf(s, id)}/buah`, r.x + 30, r.y + 39, 11, '#ffd233');
-    } else {
-      text(ctx, '—', r.x + r.w / 2, r.y + 30, 14, 'rgba(255,255,255,0.4)', 'center');
+  text(ctx, 'Semi 1–7 · Kemarau 8–14 · Hujan 15–21', x + 12, 134, 11, '#4a2c14');
+  // Benih.
+  text(ctx, 'BENIH (klik = pilih)', x + 12, 148, 13, '#4a2c14', true);
+  CROPS.forEach((crop, idx) => {
+    const r = { x, y: 154 + idx * 20, w, h: 20 };
+    const owned = state.seeds[crop.id] || 0;
+    const selected = state.selectedSeed === crop.id;
+    if (selected) { ctx.fillStyle = '#ffe9a8'; ctx.fillRect(r.x + 4, r.y, r.w - 8, 19); }
+    drawCropIcon(ctx, crop, r.x + 16, r.y + 10, 6);
+    text(ctx, crop.name, r.x + 28, r.y + 14, 12, '#4a2c14', selected);
+    text(ctx, `${crop.days} hari`, r.x + 118, r.y + 14, 11, '#6b4a1f');
+    const price = state.prices[crop.id];
+    const prev = state.prevPrices[crop.id];
+    const arrow = price > prev ? '▲' : price < prev ? '▼' : '–';
+    text(ctx, `${price} koin ${arrow}`, r.x + 176, r.y + 14, 11, price > prev ? '#2f9e44' : price < prev ? '#c2255c' : '#4a2c14');
+    text(ctx, `×${owned}`, r.x + 268, r.y + 14, 12, owned > 0 ? '#2f7d33' : '#c2255c', true);
+  });
+  // Pesanan.
+  text(ctx, 'PESANAN (otomatis selesai)', x + 12, 368, 13, '#4a2c14', true);
+  state.orders.forEach((o, idx) => {
+    const y = 374 + idx * 27;
+    const crop = cropById(o.crop);
+    const have = state.harvest[o.crop] || 0;
+    ctx.fillStyle = '#f3e6c8';
+    rr(ctx, x + 8, y, w - 16, 25, 6); ctx.fill();
+    drawCropIcon(ctx, crop, x + 22, y + 12, 6);
+    text(ctx, `${crop.name} ${have}/${o.qty}`, x + 34, y + 16, 12, '#4a2c14', true);
+    text(ctx, `s.d. Hari ${o.deadline} · +${o.reward} koin`, x + 150, y + 16, 11, '#6b4a1f');
+  });
+  // Panen + jual.
+  text(ctx, 'PANEN', x + 12, 494, 13, '#4a2c14', true);
+  const items = Object.entries(state.harvest).filter(([, n]) => n > 0);
+  if (items.length === 0) {
+    text(ctx, 'Belum ada panen', x + 12, 514, 12, '#6b4a1f');
+  } else {
+    let line = items.map(([id, n]) => `${cropById(id).name} ×${n}`).join(' · ');
+    if (line.length > 26) line = line.slice(0, 25) + '…';
+    text(ctx, line, x + 12, 514, 12, '#2f7d33', true);
+  }
+  const tr = toolRects();
+  ctx.fillStyle = '#2f9e44';
+  rr(ctx, tr.sell.x, tr.sell.y, tr.sell.w, tr.sell.h, 6); ctx.fill();
+  text(ctx, 'JUAL SEMUA (S)', tr.sell.x + tr.sell.w / 2, tr.sell.y + 18, 12, '#fff', true, 'center');
+  // Peralatan.
+  text(ctx, 'PERALATAN', x + 12, 532, 13, '#4a2c14', true);
+  text(ctx, `${CANS[state.canLevel].name.replace('Kaleng ', '')} (+${CANS[state.canLevel].power}) · Kompos ×${state.compost}`, x + 12, 550, 12, '#4a2c14');
+  ctx.fillStyle = state.canLevel < CANS.length - 1 ? '#c25e2e' : '#9aa5b1';
+  rr(ctx, tr.upgrade.x, tr.upgrade.y, tr.upgrade.w, tr.upgrade.h, 6); ctx.fill();
+  const nextCan = CANS[state.canLevel + 1];
+  text(ctx, nextCan ? `Naik: ${nextCan.cost} koin (U)` : 'Kaleng maks', tr.upgrade.x + tr.upgrade.w / 2, tr.upgrade.y + 18, 11, '#fff', true, 'center');
+}
+
+function drawBottomBar(ctx, state, t) {
+  const y0 = LAYOUT.bottomY;
+  ctx.fillStyle = '#fff8e7';
+  ctx.fillRect(0, y0, W, H - y0);
+  ctx.fillStyle = '#d9c49a';
+  ctx.fillRect(0, y0, W, 2);
+  drawGardener(ctx, state, t);
+  // Tombol alat.
+  const tr = toolRects();
+  const modes = [
+    ['plant', 'TANAM (1–0)', state.tool === 'plant'],
+    ['water', 'SIRAM (W)', state.tool === 'water'],
+    ['harvest', 'PANEN (H)', state.tool === 'harvest'],
+    ['compost', 'KOMPOS (K)', state.tool === 'compost'],
+  ];
+  for (const [key, label, active] of modes) {
+    const r = tr[key];
+    ctx.fillStyle = active ? '#2f7d33' : '#e8dcc0';
+    rr(ctx, r.x, r.y, r.w, r.h, 8); ctx.fill();
+    ctx.strokeStyle = active ? '#1d5c22' : '#c9b98f';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    text(ctx, label, r.x + r.w / 2, r.y + 29, 13, active ? '#fff' : '#4a2c14', true, 'center');
+  }
+  // Info alat terpilih.
+  const toolInfo = state.tool === 'plant'
+    ? (() => { const c = cropById(state.selectedSeed); return `${c.name} — benih ${c.seed} koin, panen ${c.days} hari, jual ${sellPrice(state, c.id)} koin. ${c.desc}.`; })()
+    : state.tool === 'water'
+      ? `Kaleng ${CANS[state.canLevel].name}: +${CANS[state.canLevel].power} lembap + kaskade +1 ke teras bawah.`
+      : state.tool === 'harvest'
+        ? 'Klik bedeng berlabel PANEN! untuk memanen (1 energi).'
+        : `Kompos ×${state.compost}: klik bedeng kosong untuk kesuburan penuh.`;
+  text(ctx, toolInfo, 250, 690, 13, '#4a2c14');
+  // Pencapaian: 6 ikon.
+  const ach = [
+    ['panen1', 'Panen 1'], ['panen10', 'Panen 10'], ['pesanan1', 'Pesanan 1'],
+    ['koin500', '500 Koin'], ['teras', '4 Teras'], ['kompos', 'Kompos'],
+  ];
+  text(ctx, 'PENCAPAIAN', 250, 726, 12, '#4a2c14', true);
+  ach.forEach(([id, label], i) => {
+    const ax = 360 + i * 92;
+    const got = !!state.achievements[id];
+    ctx.fillStyle = got ? '#ffd76a' : '#e8dcc0';
+    ctx.beginPath(); ctx.arc(ax, 742, 13, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = got ? '#8a5a00' : '#c9b98f';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    text(ctx, got ? '★' : '·', ax, 747, 13, got ? '#8a5a00' : '#9aa5b1', true, 'center');
+    text(ctx, label, ax, 766, 10, got ? '#4a2c14' : '#9aa5b1', false, 'center');
+  });
+  // Ringkasan hari terakhir.
+  if (state.daySummary) {
+    const s = state.daySummary;
+    text(ctx, `Kemarin: ${s.grew} tanaman tumbuh · ${s.ready} siap panen · ${s.weather}${s.rain > 0 ? ` (+${s.rain} lembap)` : ''}`, 250, 786, 12, '#2b5a7a');
+  }
+  // Tombol Akhiri Hari + Jeda + Suara.
+  ctx.fillStyle = '#c25e2e';
+  rr(ctx, tr.endDay.x, tr.endDay.y, tr.endDay.w, tr.endDay.h, 10); ctx.fill();
+  text(ctx, 'AKHIRI HARI (Spasi)', tr.endDay.x + tr.endDay.w / 2, tr.endDay.y + 35, 15, '#fff', true, 'center');
+  for (const [key, label] of [['pause', state.paused ? 'LANJUT (P)' : 'JEDA (P)'], ['mute', state.muted ? 'SUARA: MATI' : 'SUARA: HIDUP']]) {
+    const r = tr[key];
+    ctx.fillStyle = '#e8dcc0';
+    rr(ctx, r.x, r.y, r.w, r.h, 6); ctx.fill();
+    text(ctx, label, r.x + r.w / 2, r.y + 21, 11, '#4a2c14', true, 'center');
+  }
+  // Toast.
+  if (state.toast && state.frame < state.toastUntil) {
+    const tw = ctx.measureText(state.toast).width + 30;
+    ctx.fillStyle = 'rgba(74, 44, 20, 0.92)';
+    rr(ctx, (W - tw) / 2, 70, tw, 30, 15); ctx.fill();
+    text(ctx, state.toast, W / 2, 90, 14, '#fff8e7', true, 'center');
+  }
+}
+
+function drawParticles(ctx, state, t) {
+  // Partikel aksi (air, kaskade, panen): umur dihitung dari p.t (dinaikkan tiap frame oleh main loop).
+  state.particles = state.particles.filter((p) => p.t < 40);
+  for (const p of state.particles) {
+    const age = p.t;
+    const r = bedRect(p.bed);
+    if (p.kind === 'water' || p.kind === 'cascade') {
+      for (let i = 0; i < 6; i += 1) {
+        const dx = ((i * 13 + age * 2) % 60) - 30;
+        const dy = (age * 2.2 + i * 7) % 60;
+        ctx.fillStyle = 'rgba(90, 169, 230, 0.85)';
+        ctx.beginPath(); ctx.arc(r.x + r.w / 2 + dx, r.y + 10 + dy, 3, 0, Math.PI * 2); ctx.fill();
+      }
+    } else if (p.kind === 'harvest' || p.kind === 'plant') {
+      for (let i = 0; i < 8; i += 1) {
+        const a = (i / 8) * Math.PI * 2 + age * 0.05;
+        const dist = 10 + age * 0.8;
+        ctx.fillStyle = p.kind === 'harvest' ? 'rgba(255, 214, 106, 0.9)' : 'rgba(126, 208, 122, 0.9)';
+        ctx.beginPath(); ctx.arc(r.x + r.w / 2 + Math.cos(a) * dist, r.y + 50 + Math.sin(a) * dist * 0.6, 3, 0, Math.PI * 2); ctx.fill();
+      }
     }
   }
-  // Harga hari ini.
-  text(ctx, 'HARGA HARI INI  ★ = bonus musim (+50%)', p.x + 12, p.y + 354, 13, '#ffd98a', 'left', true);
-  const bonus = SEASONS[seasonOf(s.day)].bonusCrop;
-  for (let i = 0; i < CROPS.length; i += 1) {
-    const c = CROPS[i];
-    const col = i % 2;
-    const row = Math.floor(i / 2);
-    const x = p.x + 12 + col * 242;
-    const y = p.y + 366 + row * 16;
-    const prev = s.prevPrices[c.id] ?? c.sell;
-    const now = s.prices[c.id] ?? c.sell;
-    const arrow = now > prev ? '▲' : now < prev ? '▼' : '•';
-    const acol = now > prev ? '#7ed957' : now < prev ? '#ff8a7a' : '#aaaaaa';
-    ctx.fillStyle = c.fruit;
-    circle(ctx, x + 6, y - 4, 5);
-    text(ctx, `${c.name}${c.id === bonus ? ' ★' : ''}`, x + 16, y, 12, '#ffffff');
-    text(ctx, `${now} ${arrow}`, x + 200, y, 12, acol, 'left', true);
-  }
-  // Toko.
-  const canR = shopRect('can');
-  const next = s.canLevel + 1;
-  ctx.fillStyle = next < CAN_LEVELS.length ? '#7a5230' : 'rgba(255,255,255,0.12)';
-  rr(ctx, canR.x, canR.y, canR.w, canR.h, 8);
-  ctx.fill();
-  text(ctx, next < CAN_LEVELS.length ? `⬆ ${CAN_LEVELS[next].name} — ${CAN_LEVELS[next].cost} koin` : 'Kaleng Perak ✓ (maks)', canR.x + canR.w / 2, canR.y + 28, 13, '#ffffff', 'center', true);
-  const exR = shopRect('expansion');
-  ctx.fillStyle = s.expansion ? 'rgba(255,255,255,0.12)' : '#7a5230';
-  rr(ctx, exR.x, exR.y, exR.w, exR.h, 8);
-  ctx.fill();
-  text(ctx, s.expansion ? 'Perluasan ✓ (18 bedeng)' : `⬆ Perluasan +6 bedeng — ${EXPANSION_COST} koin`, exR.x + exR.w / 2, exR.y + 28, 13, '#ffffff', 'center', true);
-  // Pencapaian.
-  text(ctx, 'PENCAPAIAN', p.x + 12, p.y + 484, 13, '#ffd98a', 'left', true);
-  for (let i = 0; i < ACHIEVEMENTS.length; i += 1) {
-    const a = ACHIEVEMENTS[i];
-    const got = !!s.achievements[a.id];
-    const x = p.x + 12 + i * 80;
-    const cy = p.y + 508;
-    ctx.fillStyle = got ? '#ffd233' : 'rgba(255,255,255,0.15)';
-    circle(ctx, x + 34, cy, 12);
-    text(ctx, got ? '★' : '☆', x + 34, cy + 4, 12, got ? '#2b1830' : '#888888', 'center', true);
-    text(ctx, a.name, x + 34, p.y + 530, 9, got ? '#ffffff' : '#999999', 'center');
+  // Hujan ambient saat cuaca hujan.
+  const w = WEATHER[weatherToday(state)];
+  if (w.rain > 0 && state.screen === 'play') {
+    ctx.strokeStyle = 'rgba(90, 140, 180, 0.5)';
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < 26; i += 1) {
+      const x = (i * 97 + t * 3) % W;
+      const y = (i * 61 + t * 7) % 600;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 4, y + 14); ctx.stroke();
+    }
   }
 }
 
-// ---- bar bawah: benih, alat, aksi ----
-
-function drawBottom(ctx, s, ui) {
-  const b = LAYOUT.bottom;
-  ctx.fillStyle = 'rgba(43,24,48,0.88)';
-  rr(ctx, b.x, b.y, b.w, b.h, 14);
-  ctx.fill();
-  text(ctx, 'ALAT', 24, b.y + 18, 12, '#ffd98a', 'left', true);
-  text(ctx, 'AKSI', 1100, b.y + 18, 12, '#ffd98a');
-  // Pesan (toast) di baris label, rata kiri mulai x 158 — tidak lagi menabrak
-  // label BENIH (label itu dihapus; tombol benih sudah menjelaskan diri).
-  const toast = (s.toast ?? '').length > 120 ? `${(s.toast ?? '').slice(0, 117)}…` : (s.toast ?? '');
-  text(ctx, toast, 158, b.y + 18, 12, '#ffffff');
-  // Alat.
-  for (let i = 0; i < TOOLS.length; i += 1) {
-    const r = toolButtonRect(i);
-    const active = ui.selectedTool === TOOLS[i];
-    ctx.fillStyle = active ? '#ffd233' : 'rgba(255,255,255,0.12)';
-    rr(ctx, r.x, r.y, r.w, r.h, 5);
-    ctx.fill();
-    let label = TOOL_NAMES[TOOLS[i]];
-    if (TOOLS[i] === 'compost') label += ` (${s.compost})`;
-    text(ctx, label, r.x + r.w / 2, r.y + 14, 12, active ? '#2b1830' : '#ffffff', 'center', true);
-  }
-  // Benih.
-  for (let i = 0; i < CROPS.length; i += 1) {
-    const c = CROPS[i];
-    const r = seedButtonRect(i);
-    const active = ui.selectedTool === 'plant' && ui.selectedSeed === c.id;
-    ctx.fillStyle = active ? '#ffd233' : 'rgba(255,255,255,0.10)';
-    rr(ctx, r.x, r.y, r.w, r.h, 8);
-    ctx.fill();
-    ctx.fillStyle = c.fruit;
-    circle(ctx, r.x + 16, r.y + 18, 9);
-    text(ctx, c.short, r.x + 30, r.y + 22, 13, active ? '#2b1830' : '#ffffff', 'left', true);
-    text(ctx, `${c.seed} koin • ${c.days} hari`, r.x + 12, r.y + 40, 11, active ? '#2b1830' : '#e8d5e0');
-    text(ctx, `punya ×${s.seeds[c.id] ?? 0}`, r.x + 12, r.y + 56, 11, active ? '#2b1830' : '#e8d5e0');
-  }
-  // Aksi.
-  const endR = actionRect('endDay');
-  ctx.fillStyle = '#ffd233';
-  rr(ctx, endR.x, endR.y, endR.w, endR.h, 10);
-  ctx.fill();
-  text(ctx, 'Akhiri Hari ▶', endR.x + endR.w / 2, endR.y + 28, 16, '#2b1830', 'center', true);
-  text(ctx, 'Spasi / Enter', endR.x + endR.w / 2, endR.y + 50, 11, '#2b1830', 'center');
-  const sellR = actionRect('sellAll');
-  ctx.fillStyle = '#7a5230';
-  rr(ctx, sellR.x, sellR.y, sellR.w, sellR.h, 8);
-  ctx.fill();
-  text(ctx, 'Jual Semua Panen', sellR.x + sellR.w / 2, sellR.y + 21, 13, '#ffffff', 'center', true);
+function drawTitle(ctx, state) {
+  ctx.fillStyle = 'rgba(40, 26, 10, 0.55)';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#fff8e7';
+  rr(ctx, 340, 150, 600, 330, 16); ctx.fill();
+  ctx.strokeStyle = '#d9c49a';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  text(ctx, 'KEBUN TERAS PAGI', 640, 210, 44, '#4a2c14', true, 'center');
+  text(ctx, 'Kebun terasering di lereng pagi — air mengalir ke bawah,', 640, 250, 16, '#6b4a1f', false, 'center');
+  text(ctx, 'tanaman atas lambat tapi mahal, bawah cepat tapi murah.', 640, 274, 16, '#6b4a1f', false, 'center');
+  text(ctx, 'Tanam (klik benih → klik bedeng) · Siram (W) · Panen (H) · Kompos (K)', 640, 312, 15, '#2f7d33', true, 'center');
+  text(ctx, 'Siram teras atas = kaskade +1 lembap ke teras bawah. Tanam pendamping', 640, 340, 14, '#4a2c14', false, 'center');
+  text(ctx, 'mempercepat tumbuh. Penuhi pesanan, kumpulkan 900 koin sebelum Hari 21!', 640, 362, 14, '#4a2c14', false, 'center');
+  text(ctx, 'Spasi = akhiri hari · P = jeda · M = suara · S = jual semua', 640, 392, 13, '#6b4a1f', false, 'center');
+  const r = startRect();
+  ctx.fillStyle = '#2f9e44';
+  rr(ctx, r.x, r.y, r.w, r.h, 12); ctx.fill();
+  text(ctx, 'MULAI BERKEBUN', r.x + r.w / 2, r.y + 38, 22, '#fff', true, 'center');
+  text(ctx, state.best > 0 ? `Rekor koin: ${state.best}` : 'Belum ada rekor — jadilah yang pertama!', 640, 556, 14, '#fff8e7', true, 'center');
 }
 
-// ---- layar judul / akhir / jeda ----
-
-function drawTitle(ctx, s, t, best) {
-  ctx.fillStyle = 'rgba(43,24,48,0.45)';
-  ctx.fillRect(0, 0, 1280, 800);
-  text(ctx, 'KEBUN SENJA', 640, 200, 60, '#ffd98a', 'center', true);
-  text(ctx, 'Taman Pasar Musim', 640, 246, 28, '#ffffff', 'center');
-  text(ctx, 'Tanam mengikuti pesanan pasar dan bonus musim, di atas tanah yang mengingat air dan kesuburannya.', 640, 296, 17, '#f5e6ee', 'center');
-  text(ctx, 'Raih 900 koin sebelum Festival Panen di hari ke-21!', 640, 324, 17, '#ffd233', 'center', true);
-  text(ctx, 'Klik benih → klik bedeng kosong untuk menanam • Siram agar tumbuh • Panen saat matang', 640, 372, 15, '#ffffff', 'center');
-  text(ctx, 'Penuhi pesanan (hadiah 1,5×) • Jual saat harga naik • Hujan menyiram gratis • Ulat & siput makan tanamanmu', 640, 398, 15, '#ffffff', 'center');
-  text(ctx, '1–8 pilih benih • Q/W/E/C alat • Spasi akhiri hari • P jeda • M suara', 640, 424, 14, '#c9b8c4', 'center');
-  const r = actionRect('start');
-  ctx.fillStyle = '#ffd233';
-  rr(ctx, r.x, r.y, r.w, r.h, 14);
-  ctx.fill();
-  text(ctx, 'MULAI BERKEBUN', r.x + r.w / 2, r.y + 46, 26, '#2b1830', 'center', true);
-  if (best > 0) text(ctx, `Rekor koin: ${best}`, 640, 580, 16, '#ffd98a', 'center');
-  text(ctx, 'Klik atau tekan Spasi untuk mulai', 640, 606, 14, '#c9b8c4', 'center');
+function drawOver(ctx, state) {
+  ctx.fillStyle = 'rgba(40, 26, 10, 0.6)';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#fff8e7';
+  rr(ctx, 340, 130, 600, 380, 16); ctx.fill();
+  ctx.strokeStyle = '#d9c49a';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  text(ctx, state.won ? 'FESTIVAL PANEN!' : 'MUSIM BERAKHIR', 640, 190, 40, state.won ? '#2f9e44' : '#c25e2e', true, 'center');
+  text(ctx, state.won ? 'Target tercapai — kebunmu juara pasar pagi!' : 'Target belum tercapai — coba lagi, teras menunggu.', 640, 228, 16, '#4a2c14', false, 'center');
+  text(ctx, `Koin akhir: ${state.coins} / ${state.target}`, 640, 280, 22, '#8a5a00', true, 'center');
+  text(ctx, `Panen: ${state.stats.harvested} tanaman · Pesanan selesai: ${state.stats.ordersDone}`, 640, 316, 16, '#4a2c14', false, 'center');
+  text(ctx, `Koin dari jualan: ${state.stats.earned} · Ditanam: ${state.stats.planted} · Disiram: ${state.stats.watered}`, 640, 342, 16, '#4a2c14', false, 'center');
+  text(ctx, `Pencapaian: ${Object.keys(state.achievements).length}/6`, 640, 368, 16, '#4a2c14', false, 'center');
+  text(ctx, `Rekor koin: ${state.best}`, 640, 394, 16, '#4a2c14', true, 'center');
+  const r = againRect();
+  ctx.fillStyle = '#2f9e44';
+  rr(ctx, r.x, r.y, r.w, r.h, 12); ctx.fill();
+  text(ctx, 'MAIN LAGI (R)', r.x + r.w / 2, r.y + 38, 22, '#fff', true, 'center');
 }
 
-function drawEnd(ctx, s, screen, best) {
-  ctx.fillStyle = screen === SCREEN_WIN ? 'rgba(60,40,0,0.6)' : 'rgba(30,10,30,0.65)';
-  ctx.fillRect(0, 0, 1280, 800);
-  // Teks di tengah kiri (x 380) supaya tidak menabrak panel pasar di kanan.
-  const cx = 380;
-  if (screen === SCREEN_WIN) {
-    text(ctx, '🎉 FESTIVAL PANEN! 🎉', cx, 220, 48, '#ffd233', 'center', true);
-    text(ctx, `Kamu meraih ${s.coins} koin — target ${TARGET_COINS} tercapai!`, cx, 280, 22, '#ffffff', 'center');
+export function drawScene(ctx, state, t) {
+  drawBackground(ctx, state, t);
+  if (state.screen !== 'title') {
+    drawBeds(ctx, state, t);
+    drawHUD(ctx, state);
+    drawRightPanel(ctx, state);
+    drawBottomBar(ctx, state, t);
+    drawParticles(ctx, state, t);
   } else {
-    text(ctx, 'Festival Panen Berakhir', cx, 220, 44, '#ff9d8a', 'center', true);
-    text(ctx, `Kamu meraih ${s.coins} koin dari target ${TARGET_COINS}. Kebunmu menunggu musim depan.`, cx, 280, 18, '#ffffff', 'center');
+    drawBeds(ctx, state, t);
+    drawHUD(ctx, state);
+    drawRightPanel(ctx, state);
+    drawBottomBar(ctx, state, t);
   }
-  text(ctx, `Total panen: ${s.stats.harvested} tanaman • Pesanan selesai: ${s.stats.ordersDone} • Koin didapat: ${s.stats.earned}`, cx, 340, 16, '#f5e6ee', 'center');
-  const got = Object.keys(s.achievements).length;
-  text(ctx, `Pencapaian: ${got}/6`, cx, 372, 18, '#ffd98a', 'center', true);
-  text(ctx, `Rekor koin: ${best}`, cx, 404, 18, '#ffffff', 'center');
-  const r = actionRect('restart');
-  ctx.fillStyle = '#ffd233';
-  rr(ctx, r.x, r.y, r.w, r.h, 14);
-  ctx.fill();
-  text(ctx, 'MAIN LAGI (R)', r.x + r.w / 2, r.y + 46, 24, '#2b1830', 'center', true);
-  text(ctx, 'Klik atau tekan R untuk bermain lagi', cx, 580, 14, '#c9b8c4', 'center');
-}
-
-function drawPaused(ctx) {
-  ctx.fillStyle = 'rgba(20,10,25,0.6)';
-  ctx.fillRect(0, 0, 1280, 800);
-  text(ctx, 'JEDA', 640, 380, 56, '#ffffff', 'center', true);
-  text(ctx, 'Tekan P atau Spasi untuk lanjut • M suara • R mulai ulang', 640, 430, 18, '#e8d5e0', 'center');
-}
-
-// ---- gambar utama ----
-
-export function createRenderer(canvas) {
-  const ctx = canvas.getContext('2d');
-  function draw(state, screen, best, ui) {
-    const t = ui.t;
-    ctx.clearRect(0, 0, 1280, 800);
-    drawSky(ctx, seasonOf(state.day), t, state.weather);
-    drawHud(ctx, state, best);
-    drawCalendar(ctx, state);
-    drawBeds(ctx, state, t, ui.selectedBed ?? -1);
-    drawPath(ctx, state, t);
-    drawPanel(ctx, state, t, ui);
-    drawBottom(ctx, state, ui);
-    if (screen === SCREEN_TITLE) drawTitle(ctx, state, t, best);
-    else if (screen === SCREEN_WIN || screen === SCREEN_LOSE) drawEnd(ctx, state, screen, best);
-    else if (screen === SCREEN_PAUSED) drawPaused(ctx);
+  if (state.screen === 'title') drawTitle(ctx, state);
+  if (state.screen === 'over') drawOver(ctx, state);
+  if (state.paused && state.screen === 'play') {
+    ctx.fillStyle = 'rgba(40, 26, 10, 0.5)';
+    ctx.fillRect(0, 0, W, H);
+    text(ctx, 'JEDA — tekan P untuk lanjut', W / 2, H / 2, 30, '#fff8e7', true, 'center');
   }
-  return { draw };
-}
-
-export function priceOf(state, cropId) {
-  return state.prices[cropId] ?? cropById(cropId).sell;
 }

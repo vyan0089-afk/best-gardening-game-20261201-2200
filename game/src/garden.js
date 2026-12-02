@@ -1,486 +1,315 @@
-// Kebun Senja v2 — aturan permainan: tanah bermemori, musim, pasar bergerak,
-// pesanan berdeadline, hama, lebah, kompos, upgrade, pencapaian.
-// Semua keacakan lewat rand ber-seed (deterministik); render hanya menggambar state.
+// Kebun Teras Pagi v3 — garden: state + semua aturan main.
+// Satu-satunya file yang mengubah state permainan. Semua acak lewat RNG ber-seed.
+import { COLS, ROWS, DAYS_TOTAL, ENERGY_PER_DAY, TARGET_COINS, START_COINS, TERRACES, CANS, MAX_MOISTURE, MAX_FERTILITY, seasonForDay } from './config.js';
+import { makeRng, chance, range } from './random.js';
+import { cropById, cropIds, stageOf } from './crops.js';
+import { buildWeather, weatherForDay, WEATHER } from './weather.js';
+import { makeOrders, makeOrder, makePrices, rollPrices, sellPrice } from './economy.js';
 
-import {
-  ACHIEVEMENTS, BEDS_EXTRA, BEDS_START, CAN_LEVELS, CROPS, DAYS_TOTAL,
-  ENERGY_PER_DAY, EXPANSION_COST, MOISTURE_MAX, SEASONS, START_COINS, TARGET_COINS,
-  cropById, seasonBonusCrop, seasonOf,
-} from './config.js';
-import { rangeInt } from './random.js';
+export const BED_COUNT = COLS * ROWS;
 
-export const SCREEN_TITLE = 'title';
-export const SCREEN_PLAY = 'play';
-export const SCREEN_WIN = 'win';
-export const SCREEN_LOSE = 'lose';
+export function bedIndex(t, c) { return t * COLS + c; }
+export function bedTerrace(i) { return Math.floor(i / COLS); }
+export function bedCol(i) { return i % COLS; }
 
-function emptyBed() {
-  return { crop: null, growth: 0, moisture: 2, fertility: 2, pest: null };
-}
-
-function rollWeather(rand) {
-  const r = rand();
-  if (r < 0.55) return 'cerah';
-  if (r < 0.75) return 'hujan';
-  if (r < 0.9) return 'panas';
-  return 'berangin';
-}
-
-function rollPrices(rand, day) {
-  const prices = {};
-  const bonus = seasonBonusCrop(day);
-  for (const c of CROPS) {
-    const fluct = 0.8 + rand() * 0.4;
-    let p = Math.max(1, Math.round(c.sell * fluct * (c.id === bonus ? 1.5 : 1)));
-    prices[c.id] = p;
+export function createState(seed) {
+  const rng = makeRng(seed);
+  const weather = buildWeather(rng, DAYS_TOTAL);
+  const { prices, prev } = makePrices(rng);
+  const beds = [];
+  for (let i = 0; i < BED_COUNT; i += 1) {
+    beds.push({ crop: null, progress: 0, moisture: 2, fertility: 1, pest: null, pestDays: 0, bee: false });
   }
-  return prices;
-}
-
-function makeOrder(rand, day) {
-  // Pesanan cenderung meminta tanaman musim ini atau yang cepat panen.
-  const bonus = seasonBonusCrop(day);
-  const pool = CROPS.filter((c) => c.id === bonus || c.days <= 4);
-  const crop = pool[rangeInt(rand, 0, pool.length - 1)];
-  const qty = rangeInt(rand, 2, 4);
-  const deadline = Math.min(DAYS_TOTAL, day + rangeInt(rand, 2, 4));
   return {
-    id: `${day}-${Math.floor(rand() * 1e9)}`,
-    crop: crop.id, qty, deadline,
-    reward: Math.round(crop.sell * qty * 1.5),
-  };
-}
-
-export function createGarden(rand) {
-  const state = {
-    day: 1,
-    coins: START_COINS,
-    energy: ENERGY_PER_DAY,
-    seeds: { bayam: 6, wortel: 3, tomat: 2 },
+    seed, rng,
+    day: 1, coins: START_COINS, energy: ENERGY_PER_DAY,
+    target: TARGET_COINS, daysTotal: DAYS_TOTAL,
+    seeds: { bayam: 8, wortel: 6, matahari: 4, cabai: 4, tomat: 3, terong: 3, labu: 2, stroberi: 2, jagung: 2, melon: 2 },
     harvest: {},
-    beds: [],
-    orders: [],
-    prices: {},
-    prevPrices: {},
-    weather: 'cerah',
-    canLevel: 0,
-    expansion: false,
-    compost: 0,
-    harvestCount: 0,
-    achievements: {},
-    stats: { harvested: 0, ordersDone: 0, earned: 0, planted: 0, watered: 0 },
-    toast: 'Selamat datang di Kebun Senja! Tanam bayam, siram, panen sebelum Festival.',
-    won: false,
-    lost: false,
+    beds, orders: makeOrders(rng, 1, DAYS_TOTAL), prices, prevPrices: prev,
+    weather, compost: 0, canLevel: 0,
+    achievements: {}, stats: { harvested: 0, ordersDone: 0, earned: 0, planted: 0, watered: 0, sold: 0 },
+    screen: 'title', won: false, over: false, paused: false, muted: false,
+    best: 0, toast: '', toastUntil: 0, frame: 0, tool: 'plant',
+    selectedSeed: 'bayam', selectedBed: -1,
+    particles: [], daySummary: null, log: [],
   };
-  for (let i = 0; i < BEDS_START + BEDS_EXTRA; i += 1) state.beds.push(emptyBed());
-  state.weather = rollWeather(rand);
-  state.prices = rollPrices(rand, 1);
-  state.prevPrices = { ...state.prices };
-  for (let i = 0; i < 4; i += 1) state.orders.push(makeOrder(rand, 1));
-  return { state, rand };
 }
 
-export function activeBeds(g) {
-  return g.state.expansion ? g.state.beds.length : BEDS_START;
-}
-
-export function bedAt(g, index) {
-  return g.state.beds[index];
-}
-
-export function isMature(bed) {
+export function seasonOf(state) { return seasonForDay(state.day); }
+export function weatherToday(state) { return weatherForDay(state.weather, state.day); }
+export function isReady(state, bed) {
   if (!bed.crop) return false;
-  return bed.growth >= cropById(bed.crop).days;
+  return bed.progress >= cropById(bed.crop).days;
+}
+export function bedStage(state, bed) {
+  if (!bed.crop) return -1;
+  return stageOf(bed.progress, cropById(bed.crop).days);
 }
 
-export function priceOf(g, cropId) {
-  return g.state.prices[cropId] ?? cropById(cropId).sell;
+// Tetangga ortogonal (atas/bawah/kiri/kanan) — untuk tanam pendamping + kaskade.
+export function neighbors(i) {
+  const t = bedTerrace(i), c = bedCol(i);
+  const out = [];
+  if (t > 0) out.push(bedIndex(t - 1, c));
+  if (t < ROWS - 1) out.push(bedIndex(t + 1, c));
+  if (c > 0) out.push(bedIndex(t, c - 1));
+  if (c < COLS - 1) out.push(bedIndex(t, c + 1));
+  return out;
 }
 
-export function unlockAchievement(g, id) {
-  if (g.state.achievements[id]) return false;
-  g.state.achievements[id] = true;
-  const a = ACHIEVEMENTS.find((x) => x.id === id);
-  if (a) g.state.toast = `Pencapaian: ${a.name} — ${a.desc}!`;
-  return true;
+export function hasCompanion(state, i) {
+  const bed = state.beds[i];
+  if (!bed.crop) return false;
+  const want = cropById(bed.crop).companion;
+  return neighbors(i).some((n) => state.beds[n].crop === want);
 }
 
-function spendEnergy(g, n = 1) {
-  if (g.state.energy < n) {
-    g.state.toast = 'Energi habis! Akhiri hari untuk memulihkan energi.';
-    return false;
-  }
-  g.state.energy -= n;
-  return true;
+function say(state, text) {
+  state.toast = text;
+  state.toastUntil = state.frame + 150;
+  state.log.push(`H${state.day}: ${text}`);
 }
 
-// ---- Aksi pemain (masing-masing mengembalikan true bila berhasil) ----
+export function unlock(state, id, name) {
+  if (state.achievements[id]) return;
+  state.achievements[id] = true;
+  say(state, `Pencapaian: ${name}!`);
+}
 
-export function plant(g, bedIndex, cropId) {
-  const s = g.state;
-  const bed = s.beds[bedIndex];
-  if (!bed || bedIndex >= activeBeds(g)) return false;
-  if (bed.crop) {
-    s.toast = 'Bedeng ini sudah ditanami.';
-    return false;
-  }
-  const crop = cropById(cropId);
-  if (!crop) return false;
-  if ((s.seeds[cropId] ?? 0) <= 0) {
-    s.toast = `Tidak ada benih ${crop.name}. Beli dulu di panel bawah.`;
-    return false;
-  }
-  if (!spendEnergy(g)) return false;
-  s.seeds[cropId] -= 1;
+export function plant(state, i) {
+  const bed = state.beds[i];
+  const cropId = state.selectedSeed;
+  if (state.screen !== 'play' || state.energy <= 0) return false;
+  if (bed.crop) { say(state, 'Bedeng sudah ada tanamannya'); return false; }
+  if ((state.seeds[cropId] || 0) <= 0) { say(state, `Benih ${cropById(cropId).name} habis — beli dulu`); return false; }
+  state.seeds[cropId] -= 1;
   bed.crop = cropId;
-  bed.growth = 0;
+  bed.progress = 0;
   bed.pest = null;
-  s.stats.planted += 1;
-  s.toast = `${crop.name} ditanam di bedeng ${bedIndex + 1}. Siram agar tumbuh!`;
+  bed.pestDays = 0;
+  state.energy -= 1;
+  state.stats.planted += 1;
+  state.particles.push({ kind: 'plant', bed: i, t: 0 });
   return true;
 }
 
-export function water(g, bedIndex) {
-  const s = g.state;
-  const bed = s.beds[bedIndex];
-  if (!bed || bedIndex >= activeBeds(g) || !bed.crop) return false;
-  if (bed.moisture >= MOISTURE_MAX) {
-    s.toast = 'Tanah bedeng ini sudah basah.';
-    return false;
+// Siram: +daya kaleng ke bedeng ini, +1 kaskade ke bedeng tepat di bawahnya (teras bawah).
+export function water(state, i) {
+  const bed = state.beds[i];
+  if (state.screen !== 'play' || state.energy <= 0) return false;
+  const power = CANS[state.canLevel].power;
+  bed.moisture = Math.min(MAX_MOISTURE, bed.moisture + power);
+  const t = bedTerrace(i), c = bedCol(i);
+  let cascaded = false;
+  if (t < ROWS - 1) {
+    const below = state.beds[bedIndex(t + 1, c)];
+    if (below.moisture < MAX_MOISTURE) {
+      below.moisture = Math.min(MAX_MOISTURE, below.moisture + 1);
+      cascaded = true;
+      state.particles.push({ kind: 'cascade', bed: bedIndex(t + 1, c), t: 0 });
+    }
   }
-  if (!spendEnergy(g)) return false;
-  bed.moisture = Math.min(MOISTURE_MAX, bed.moisture + CAN_LEVELS[s.canLevel].water);
-  s.stats.watered += 1;
-  s.toast = `Disiram! Kelembapan bedeng ${bedIndex + 1} jadi ${bed.moisture}/${MOISTURE_MAX}.`;
+  state.energy -= 1;
+  state.stats.watered += 1;
+  state.particles.push({ kind: 'water', bed: i, t: 0 });
+  if (cascaded) say(state, `Disiram + kaskade ke teras bawah!`);
   return true;
 }
 
-export function harvest(g, bedIndex) {
-  const s = g.state;
-  const bed = s.beds[bedIndex];
-  if (!bed || bedIndex >= activeBeds(g) || !isMature(bed)) return false;
-  if (!spendEnergy(g)) return false;
+export function harvestBed(state, i) {
+  const bed = state.beds[i];
+  if (state.screen !== 'play' || state.energy <= 0) return false;
+  if (!isReady(state, bed)) return false;
   const crop = cropById(bed.crop);
-  s.harvest[bed.crop] = (s.harvest[bed.crop] ?? 0) + 1;
-  s.harvestCount += 1;
-  s.stats.harvested += 1;
-  if (s.harvestCount % 3 === 0) s.compost += 1;
+  state.harvest[bed.crop] = (state.harvest[bed.crop] || 0) + 1;
+  state.stats.harvested += 1;
+  if (state.stats.harvested === 1) unlock(state, 'panen1', 'Panen Pertama');
+  if (state.stats.harvested === 10) unlock(state, 'panen10', '10 Panen');
+  if (state.stats.harvested % 3 === 0) {
+    state.compost += 1;
+    say(state, `Panen ${crop.name}! Kompos +1`);
+  }
   bed.crop = null;
-  bed.growth = 0;
-  bed.fertility = Math.max(0, bed.fertility - 1);
-  if (s.stats.harvested === 1) unlockAchievement(g, 'panen1');
-  if (s.stats.harvested === 10) unlockAchievement(g, 'panen10');
-  s.toast = `Panen ${crop.name}! ${s.compost > 0 ? `Kompos: ${s.compost}.` : ''} Jual di pasar atau penuhi pesanan.`;
-  return true;
-}
-
-export function removePest(g, bedIndex) {
-  const s = g.state;
-  const bed = s.beds[bedIndex];
-  if (!bed || bedIndex >= activeBeds(g) || !bed.pest) return false;
-  if (!spendEnergy(g)) return false;
-  const pest = bed.pest;
+  bed.progress = 0;
   bed.pest = null;
-  s.toast = pest === 'ulat' ? 'Ulat diusir! Tanaman aman lagi.' : 'Siput diusir! Tanaman aman lagi.';
+  bed.pestDays = 0;
+  bed.fertility = Math.max(0, bed.fertility - 1);
+  state.energy -= 1;
+  state.particles.push({ kind: 'harvest', bed: i, t: 0 });
+  checkOrders(state);
   return true;
 }
 
-export function applyCompost(g, bedIndex) {
-  const s = g.state;
-  const bed = s.beds[bedIndex];
-  if (!bed || bedIndex >= activeBeds(g)) return false;
-  if (s.compost <= 0) {
-    s.toast = 'Tidak ada kompos. Panen 3 tanaman untuk 1 kompos.';
-    return false;
-  }
-  if (!spendEnergy(g)) return false;
-  s.compost -= 1;
-  bed.fertility = Math.min(2, bed.fertility + 1);
-  if (bed.crop) {
-    bed.growth = Math.min(cropById(bed.crop).days, bed.growth + 1);
-    s.toast = `Kompos diberikan: bedeng ${bedIndex + 1} subur lagi dan tumbuh lebih cepat!`;
-  } else {
-    s.toast = `Kompos diberikan: bedeng ${bedIndex + 1} subur lagi, siap ditanami.`;
-  }
+export function applyCompost(state, i) {
+  const bed = state.beds[i];
+  if (state.screen !== 'play' || state.energy <= 0) return false;
+  if (state.compost <= 0) { say(state, 'Tidak ada kompos (1 per 3 panen)'); return false; }
+  if (bed.crop) { say(state, 'Kompos hanya untuk bedeng kosong'); return false; }
+  state.compost -= 1;
+  bed.fertility = MAX_FERTILITY;
+  state.energy -= 1;
+  unlock(state, 'kompos', 'Tukang Kompos');
+  say(state, 'Kompos dipakai — kesuburan penuh!');
   return true;
 }
 
-export function buySeed(g, cropId) {
-  const s = g.state;
+export function removePest(state, i) {
+  const bed = state.beds[i];
+  if (!bed.pest) return false;
+  bed.pest = null;
+  bed.pestDays = 0;
+  say(state, 'Hama diusir!');
+  return true;
+}
+
+export function buySeed(state, cropId, n = 1) {
   const crop = cropById(cropId);
-  if (!crop) return false;
-  if (s.coins < crop.seed) {
-    s.toast = `Koin kurang untuk benih ${crop.name} (${crop.seed} koin).`;
-    return false;
-  }
-  s.coins -= crop.seed;
-  s.seeds[cropId] = (s.seeds[cropId] ?? 0) + 1;
-  s.toast = `Beli benih ${crop.name} (${crop.seed} koin).`;
+  const cost = crop.seed * n;
+  if (state.coins < cost) { say(state, 'Koin tidak cukup'); return false; }
+  state.coins -= cost;
+  state.seeds[cropId] = (state.seeds[cropId] || 0) + n;
   return true;
 }
 
-export function sellCrop(g, cropId) {
-  const s = g.state;
-  const n = s.harvest[cropId] ?? 0;
-  if (n <= 0) return false;
-  const gain = n * priceOf(g, cropId);
-  s.coins += gain;
-  s.stats.earned += gain;
-  s.harvest[cropId] = 0;
-  const crop = cropById(cropId);
-  s.toast = `Jual ${n} ${crop.name}: +${gain} koin!`;
-  if (s.coins >= 500) unlockAchievement(g, 'koin500');
+export function upgradeCan(state) {
+  if (state.canLevel >= CANS.length - 1) return false;
+  const next = CANS[state.canLevel + 1];
+  if (state.coins < next.cost) { say(state, `Butuh ${next.cost} koin untuk ${next.name}`); return false; }
+  state.coins -= next.cost;
+  state.canLevel += 1;
+  say(state, `Kaleng naik: ${next.name} (+${next.power} lembap)!`);
   return true;
 }
 
-export function sellAll(g) {
-  const s = g.state;
-  let gain = 0;
+export function sellAll(state) {
+  let total = 0;
   let count = 0;
-  for (const id of Object.keys(s.harvest)) {
-    const n = s.harvest[id];
-    if (n > 0) {
-      gain += n * priceOf(g, id);
-      count += n;
-      s.harvest[id] = 0;
+  for (const id of Object.keys(state.harvest)) {
+    const n = state.harvest[id];
+    if (n <= 0) continue;
+    total += n * sellPrice(state, id);
+    count += n;
+    state.harvest[id] = 0;
+  }
+  if (count === 0) { say(state, 'Tidak ada panen untuk dijual'); return 0; }
+  state.coins += total;
+  state.stats.earned += total;
+  state.stats.sold += count;
+  if (state.coins >= 500) unlock(state, 'koin500', '500 Koin');
+  say(state, `Terjual ${count} panen: +${total} koin`);
+  return total;
+}
+
+// Jual hanya panen yang harganya sedang bagus (>= harga dasar), kecuali
+// mendekati akhir (hari >= 19) — saat itu jual semua sebelum Festival.
+export function sellSmart(state) {
+  let total = 0;
+  let count = 0;
+  for (const id of Object.keys(state.harvest)) {
+    const n = state.harvest[id];
+    if (n <= 0) continue;
+    if (state.day < 19 && state.prices[id] < cropById(id).sell) continue; // tahan, tunggu harga naik
+    total += n * sellPrice(state, id);
+    count += n;
+    state.harvest[id] = 0;
+  }
+  if (count === 0) return 0;
+  state.coins += total;
+  state.stats.earned += total;
+  state.stats.sold += count;
+  if (state.coins >= 500) unlock(state, 'koin500', '500 Koin');
+  return total;
+}
+
+// Pesanan selesai otomatis begitu inventaris panen mencukupi.
+export function checkOrders(state) {
+  for (const o of state.orders) {
+    if (o.done) continue;
+    const have = state.harvest[o.crop] || 0;
+    if (have >= o.qty) {
+      state.harvest[o.crop] = have - o.qty;
+      state.coins += o.reward;
+      state.stats.earned += o.reward;
+      state.stats.ordersDone += 1;
+      o.done = true;
+      say(state, `Pesanan selesai! +${o.reward} koin`);
+      if (state.stats.ordersDone === 1) unlock(state, 'pesanan1', 'Pesanan Pertama');
     }
   }
-  if (count === 0) {
-    s.toast = 'Tidak ada panen untuk dijual.';
-    return false;
+  state.orders = state.orders.filter((o) => !o.done);
+  while (state.orders.length < 4) {
+    state.orders.push(makeOrder(state.rng, state.day, state.daysTotal));
   }
-  s.coins += gain;
-  s.stats.earned += gain;
-  s.toast = `Jual semua panen (${count} hasil): +${gain} koin!`;
-  if (s.coins >= 500) unlockAchievement(g, 'koin500');
+}
+
+function terracesAllPlanted(state) {
+  for (let t = 0; t < ROWS; t += 1) {
+    let any = false;
+    for (let c = 0; c < COLS; c += 1) if (state.beds[bedIndex(t, c)].crop) any = true;
+    if (!any) return false;
+  }
   return true;
 }
 
-export function fulfillOrder(g, orderIndex) {
-  const s = g.state;
-  const order = s.orders[orderIndex];
-  if (!order) return false;
-  if ((s.harvest[order.crop] ?? 0) < order.qty) {
-    s.toast = `Butuh ${order.qty} ${cropById(order.crop).name} di inventaris panen.`;
-    return false;
+export function endDay(state) {
+  if (state.screen !== 'play') return;
+  const w = WEATHER[weatherToday(state)];
+  let grew = 0;
+  let ready = 0;
+  // Hujan di awal hari: semua bedeng +lembap.
+  if (w.rain > 0) {
+    for (const bed of state.beds) bed.moisture = Math.min(MAX_MOISTURE, bed.moisture + w.rain);
   }
-  s.harvest[order.crop] -= order.qty;
-  s.coins += order.reward;
-  s.stats.earned += order.reward;
-  s.stats.ordersDone += 1;
-  s.orders.splice(orderIndex, 1);
-  if (s.stats.ordersDone === 1) unlockAchievement(g, 'order1');
-  s.toast = `Pesanan selesai! +${order.reward} koin (hadiah 1,5×).`;
-  if (s.coins >= 500) unlockAchievement(g, 'koin500');
-  return true;
-}
-
-export function buyExpansion(g) {
-  const s = g.state;
-  if (s.expansion) return false;
-  if (s.coins < EXPANSION_COST) {
-    s.toast = `Perluasan bedeng butuh ${EXPANSION_COST} koin (6 bedeng baru).`;
-    return false;
-  }
-  s.coins -= EXPANSION_COST;
-  s.expansion = true;
-  s.toast = 'Perluasan dibuka! 6 bedeng baru siap ditanami.';
-  return true;
-}
-
-export function buyCan(g) {
-  const s = g.state;
-  const next = s.canLevel + 1;
-  if (next >= CAN_LEVELS.length) {
-    s.toast = 'Kaleng sudah yang terbaik (Perak).';
-    return false;
-  }
-  const cost = CAN_LEVELS[next].cost;
-  if (s.coins < cost) {
-    s.toast = `${CAN_LEVELS[next].name} butuh ${cost} koin.`;
-    return false;
-  }
-  s.coins -= cost;
-  s.canLevel = next;
-  s.toast = `Upgrade: ${CAN_LEVELS[next].name}! Sekali siram +${CAN_LEVELS[next].water} kelembapan.`;
-  return true;
-}
-
-// ---- Pergantian hari ----
-
-function hasMatureSunflowerNeighbor(g, index) {
-  const cols = 6;
-  const row = Math.floor(index / cols);
-  const col = index % cols;
-  for (const d of [-1, 1]) {
-    const c = col + d;
-    if (c < 0 || c >= cols) continue;
-    const nb = g.state.beds[row * cols + c];
-    if (nb && nb.crop === 'bunga' && isMature(nb)) return true;
-  }
-  return false;
-}
-
-export function endDay(g) {
-  const s = g.state;
-  const rand = g.rand;
-  if (s.day >= DAYS_TOTAL) {
-    // Festival Panen: jual semua sisa panen, lalu nilai.
-    let gain = 0;
-    for (const id of Object.keys(s.harvest)) {
-      gain += (s.harvest[id] ?? 0) * priceOf(g, id);
-      s.harvest[id] = 0;
+  // Lebah: bunga matahari mekar (tahap >= 3) memberi +50% tumbuh ke bedeng tetangga.
+  const beeBeds = new Set();
+  for (let i = 0; i < BED_COUNT; i += 1) {
+    const bed = state.beds[i];
+    if (bed.crop === 'matahari' && bedStage(state, bed) >= 3) {
+      for (const n of neighbors(i)) beeBeds.add(n);
     }
-    s.coins += gain;
-    s.stats.earned += gain;
-    if (s.coins >= TARGET_COINS) {
-      s.won = true;
-      unlockAchievement(g, 'menang');
-      s.toast = `FESTIVAL PANEN! ${s.coins} koin — target ${TARGET_COINS} tercapai!`;
-    } else {
-      s.lost = true;
-      s.toast = `Festival Panen berakhir: ${s.coins}/${TARGET_COINS} koin. Target tidak tercapai.`;
-    }
-    return s.won ? 'win' : 'lose';
   }
-  s.day += 1;
-  s.energy = ENERGY_PER_DAY;
-  s.weather = rollWeather(rand);
-  s.prevPrices = { ...s.prices };
-  s.prices = rollPrices(rand, s.day);
-  // Fajar: hujan menyiram dulu, lalu tumbuh, lalu tanah mengering.
-  const rainy = s.weather === 'hujan';
-  const hot = s.weather === 'panas';
-  const n = activeBeds(g);
-  for (let i = 0; i < n; i += 1) {
-    const bed = s.beds[i];
-    if (rainy) bed.moisture = Math.min(MOISTURE_MAX, bed.moisture + 2);
-    if (bed.crop) {
-      if (bed.moisture >= 1) {
-        let grow = bed.fertility === 0 ? 0.5 : 1;
-        if (hasMatureSunflowerNeighbor(g, i)) grow += 1;
-        bed.growth = Math.min(cropById(bed.crop).days, bed.growth + grow);
-      }
-      if (bed.pest) bed.growth = Math.max(0, bed.growth - 1);
+  for (let i = 0; i < BED_COUNT; i += 1) {
+    const bed = state.beds[i];
+    bed.bee = beeBeds.has(i);
+    if (!bed.crop) continue;
+    if (bed.pest) {
+      bed.pestDays += 1;
+      continue; // hama membekukan pertumbuhan
     }
-    bed.moisture = Math.max(0, bed.moisture - (hot ? 2 : 1));
+    const before = bedStage(state, bed);
+    if (bed.moisture > 0) {
+      let rate = TERRACES[bedTerrace(i)].mod;
+      if (bed.fertility >= MAX_FERTILITY) rate *= 1.5;
+      if (hasCompanion(state, i)) rate *= 1.5;
+      if (bed.bee) rate *= 1.5;
+      bed.progress += rate;
+      if (bedStage(state, bed) > before) grew += 1;
+    }
+    bed.moisture = Math.max(0, bed.moisture - 1);
+    if (isReady(state, bed)) ready += 1;
   }
-  // Hama baru (maks 2 per hari).
-  let spawned = 0;
-  for (let i = 0; i < n && spawned < 2; i += 1) {
-    const bed = s.beds[i];
+  // Hama baru: ulat 6% per bedeng bertanaman; siput +8% saat hujan.
+  for (let i = 0; i < BED_COUNT; i += 1) {
+    const bed = state.beds[i];
     if (!bed.crop || bed.pest) continue;
-    const chance = s.day >= 15 ? 0.12 : 0.08;
-    if (rand() < chance) {
-      bed.pest = s.day >= 15 ? 'siput' : 'ulat';
-      spawned += 1;
-    }
+    if (chance(state.rng, 0.06)) bed.pest = 'ulat';
+    else if (w.rain > 0 && chance(state.rng, 0.08)) bed.pest = 'siput';
   }
-  // Pesanan kedaluwarsa hilang, isi lagi sampai 4.
-  s.orders = s.orders.filter((o) => o.deadline >= s.day);
-  while (s.orders.length < 4) s.orders.push(makeOrder(rand, s.day));
-  if (s.day === 15) unlockAchievement(g, 'musim3');
-  const season = SEASONS[seasonOf(s.day)];
-  s.toast = `Hari ${s.day} — Musim ${season.name} (${s.weather}). Bonus: ${cropById(season.bonusCrop).name} +50%!`;
-  return 'play';
-}
-
-// ---- Autopilot (untuk adegan screenshot + uji menang/kalah) ----
-
-function bestCropForDay(g, affordable) {
-  const s = g.state;
-  const bonus = seasonBonusCrop(s.day);
-  // Tanaman bonus musim dulu (paling menguntungkan), lalu yang tercepat lunas.
-  // Tanaman yang dipesan pasar (dan masih sempat panen sebelum deadline)
-  // didahulukan — pesanan adalah sumber koin terbesar.
-  const need = {};
-  for (const o of s.orders) {
-    const have = (s.harvest[o.crop] ?? 0) + s.beds.filter((b) => b.crop === o.crop).length;
-    if (have < o.qty && s.day + cropById(o.crop).days <= o.deadline) {
-      need[o.crop] = (need[o.crop] ?? 0) + (o.qty - have);
-    }
+  if (terracesAllPlanted(state)) unlock(state, 'teras', 'Semua Teras Ditanami');
+  state.prevPrices = rollPrices(state.rng, state.prices);
+  // Pesanan kedaluwarsa diganti.
+  state.orders = state.orders.filter((o) => o.deadline >= state.day + 1);
+  while (state.orders.length < 4) {
+    state.orders.push(makeOrder(state.rng, state.day, state.daysTotal));
   }
-  const scored = CROPS.filter((c) => c.seed <= affordable && s.day + c.days <= DAYS_TOTAL).map((c) => {
-    const sellPrice = priceOf(g, c.id);
-    const profitPerDay = (sellPrice - c.seed) / c.days;
-    return { crop: c, score: (c.id === bonus ? 100 : 0) + (need[c.id] ? 80 : 0) + profitPerDay };
-  });
-  scored.sort((a, b) => b.score - a.score);
-  return scored.length > 0 ? scored[0].crop : null;
-}
-
-export function autoPlayDay(g) {
-  const s = g.state;
-  const n = activeBeds(g);
-  // 1. Panen yang matang.
-  for (let i = 0; i < n; i += 1) if (isMature(s.beds[i])) harvest(g, i);
-  // 2. Usir hama.
-  for (let i = 0; i < n; i += 1) if (s.beds[i].pest) removePest(g, i);
-  // 3. Penuhi pesanan yang bisa dipenuhi.
-  for (let i = s.orders.length - 1; i >= 0; i -= 1) fulfillOrder(g, i);
-  // 4. Jual panen yang tidak dipesan (sisakan yang dipesan).
-  const reserved = {};
-  for (const o of s.orders) reserved[o.crop] = (reserved[o.crop] ?? 0) + o.qty;
-  for (const id of Object.keys(s.harvest)) {
-    const keep = reserved[id] ?? 0;
-    const sell = (s.harvest[id] ?? 0) - keep;
-    if (sell > 0) {
-      s.coins += sell * priceOf(g, id);
-      s.stats.earned += sell * priceOf(g, id);
-      s.harvest[id] = keep;
-    }
+  state.daySummary = { grew, ready, rain: w.rain, weather: w.name };
+  state.day += 1;
+  state.energy = ENERGY_PER_DAY;
+  if (state.day > state.daysTotal) {
+    state.screen = 'over';
+    state.over = true;
+    state.won = state.coins >= state.target;
+    state.best = Math.max(state.best, state.coins);
   }
-  // 5. Beli perluasan + upgrade kaleng bila mampu dan masih awal.
-  if (!s.expansion && s.coins >= EXPANSION_COST + 80 && s.day <= 12) buyExpansion(g);
-  if (s.canLevel === 0 && s.coins >= 120) buyCan(g);
-  if (s.canLevel === 1 && s.coins >= 220 && s.day >= 8) buyCan(g);
-  // 6. Siram dulu bedeng yang ditanami dan kering (kelembapan <= 1) — tanaman
-  //    yang sudah tumbuh didahulukan daripada menanam yang baru.
-  for (let i = 0; i < n; i += 1) {
-    const bed = s.beds[i];
-    if (bed.crop && !isMature(bed) && bed.moisture <= 1) water(g, i);
-  }
-  // 7. Tanam bedeng kosong — sisakan energi untuk menyiram yang baru ditanam.
-  //    Sesekali tanam varietas lain (bukan cuma yang paling untung) supaya kebun
-  //    beragam: panen bertahap, hama tidak menyerang satu jenis saja.
-  for (let i = 0; i < n; i += 1) {
-    if (s.energy <= 2) break;
-    const bed = s.beds[i];
-    if (bed.crop) continue;
-    let crop = bestCropForDay(g, s.coins);
-    if (g.rand() < 0.45) {
-      const variety = CROPS[(i * 3 + s.day) % CROPS.length];
-      if (variety.seed <= s.coins && s.day + variety.days <= DAYS_TOTAL && variety.id !== (crop && crop.id)) {
-        crop = variety;
-      }
-    }
-    if (!crop) break;
-    if ((s.seeds[crop.id] ?? 0) <= 0) buySeed(g, crop.id);
-    plant(g, i, crop.id);
-  }
-  // 8. Siram tanaman yang baru ditanam bila masih ada energi.
-  for (let i = 0; i < n; i += 1) {
-    const bed = s.beds[i];
-    if (bed.crop && bed.moisture < MOISTURE_MAX && s.energy > 0) water(g, i);
-  }
-  // 9. Kompos ke bedeng kesuburan rendah yang ditanami (bila energi tersisa).
-  for (let i = 0; i < n; i += 1) {
-    const bed = s.beds[i];
-    if (bed.crop && bed.fertility <= 1 && s.compost > 0 && s.energy > 6) applyCompost(g, i);
-  }
-  return endDay(g);
-}
-
-export function autoPlayFull(g) {
-  let result = 'play';
-  while (result === 'play') result = autoPlayDay(g);
-  return result;
-}
-
-export function autoPlayIdle(g) {
-  // Pemain yang tidak pernah berbuat apa-apa: pasti kalah (uji jalur kalah).
-  let result = 'play';
-  while (result === 'play') result = endDay(g);
-  return result;
 }

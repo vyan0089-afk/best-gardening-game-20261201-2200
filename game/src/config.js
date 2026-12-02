@@ -1,71 +1,53 @@
-// Kebun Senja v2 — semua angka dan isi permainan di satu tempat.
-// Musim: 21 hari = 3 musim x 7 hari. Target: 900 koin sebelum Festival Panen (hari 21).
-
-export const VIEW_W = 1280;
-export const VIEW_H = 800;
-export const STEP = 1 / 60;
-export const BEST_KEY = 'kebun-senja-v2-best';
+// Kebun Teras Pagi v3 — config: semua konstanta game di satu tempat.
+export const W = 1280;
+export const H = 800;
 export const DAYS_TOTAL = 21;
+export const ENERGY_PER_DAY = 30;
 export const TARGET_COINS = 900;
-export const ENERGY_PER_DAY = 20;
-export const START_COINS = 60;
-export const MOISTURE_MAX = 4;
-export const BEDS_START = 12;
-export const BEDS_EXTRA = 6;
-export const EXPANSION_COST = 150;
-export const CAN_LEVELS = [
-  { name: 'Kaleng Kayu', water: 2, cost: 0 },
-  { name: 'Kaleng Tembaga', water: 3, cost: 60 },
-  { name: 'Kaleng Perak', water: 4, cost: 150 },
+export const START_COINS = 140;
+export const COLS = 6;
+export const ROWS = 4;
+
+// Teras: 0 = paling atas (dingin, lambat, tanaman mahal), 3 = lembah (panas, cepat).
+export const TERRACES = [
+  { name: 'Teras Embun', temp: 'dingin', mod: 0.75, note: 'Atas · dingin · tumbuh lambat, tanaman mahal' },
+  { name: 'Teras Kabut', temp: 'sejuk', mod: 1.0, note: 'Sejuk · tumbuh normal' },
+  { name: 'Teras Mentari', temp: 'hangat', mod: 1.15, note: 'Hangat · tumbuh lebih cepat' },
+  { name: 'Teras Lembah', temp: 'panas', mod: 1.3, note: 'Bawah · panas · tumbuh paling cepat' },
 ];
 
-// Tanaman: id, nama, hari tumbuh, harga benih, harga jual dasar, musim bonus, warna.
-export const CROPS = [
-  { id: 'bayam', name: 'Bayam', short: 'Bayam', days: 2, seed: 3, sell: 15, season: 0, leaf: '#3f9e4d', fruit: '#7ed957' },
-  { id: 'wortel', name: 'Wortel', short: 'Wortel', days: 3, seed: 5, sell: 23, season: -1, leaf: '#2f8f3e', fruit: '#ff8c2f' },
-  { id: 'terong', name: 'Terong', short: 'Terong', days: 3, seed: 6, sell: 26, season: -1, leaf: '#3a7d44', fruit: '#7b4bb3' },
-  { id: 'tomat', name: 'Tomat', short: 'Tomat', days: 4, seed: 7, sell: 32, season: -1, leaf: '#2e7d32', fruit: '#e53935' },
-  { id: 'cabai', name: 'Cabai', short: 'Cabai', days: 4, seed: 8, sell: 38, season: 1, leaf: '#2f7d3a', fruit: '#d32f2f' },
-  { id: 'bunga', name: 'Bunga Matahari', short: 'Matahari', days: 5, seed: 10, sell: 28, season: -1, leaf: '#3d8b40', fruit: '#ffc233' },
-  { id: 'stroberi', name: 'Stroberi', short: 'Stroberi', days: 5, seed: 12, sell: 50, season: -1, leaf: '#2e7d32', fruit: '#ff2e63' },
-  { id: 'labu', name: 'Labu', short: 'Labu', days: 6, seed: 10, sell: 56, season: 2, leaf: '#2f7d33', fruit: '#ff7b1c' },
-];
-
+// Musim: 3 musim x 7 hari. Tanaman bonus musim dijual +50%.
 export const SEASONS = [
-  { name: 'Semi', bonusCrop: 'bayam', skyTop: '#ffd98a', skyMid: '#ffb37a', skyBot: '#c86b98', sun: '#fff3b0', hill: '#7a9a5b', soil: '#8a5a33' },
-  { name: 'Kemarau', bonusCrop: 'cabai', skyTop: '#ff9d5c', skyMid: '#ff7e5f', skyBot: '#a34a7a', sun: '#ffe066', hill: '#a8894f', soil: '#9a6a35' },
-  { name: 'Hujan', bonusCrop: 'labu', skyTop: '#8fa8c8', skyMid: '#7d94b8', skyBot: '#5d6f92', sun: '#f5e6b8', hill: '#5f7d5a', soil: '#6e4a2c' },
+  { name: 'Musim Semi', from: 1, to: 7, bonus: ['bayam', 'stroberi'], color: '#8fc97e' },
+  { name: 'Kemarau', from: 8, to: 14, bonus: ['cabai', 'tomat'], color: '#e8b34b' },
+  { name: 'Musim Hujan', from: 15, to: 21, bonus: ['labu', 'jagung'], color: '#6fa8c9' },
 ];
 
-export const WEATHERS = ['cerah', 'hujan', 'panas', 'berangin'];
+export function seasonForDay(day) {
+  for (const s of SEASONS) if (day >= s.from && day <= s.to) return s;
+  return SEASONS[2];
+}
 
-export const ACHIEVEMENTS = [
-  { id: 'panen1', name: 'Panen Pertama', desc: 'Panen 1 tanaman' },
-  { id: 'panen10', name: 'Tukang Panen', desc: 'Panen 10 tanaman' },
-  { id: 'order1', name: 'Pesanan Pertama', desc: 'Selesaikan 1 pesanan' },
-  { id: 'musim3', name: 'Tiga Musim', desc: 'Sampai hari 15' },
-  { id: 'koin500', name: 'Juragan Pasar', desc: 'Punya 500 koin' },
-  { id: 'menang', name: 'Senja Abadi', desc: 'Menang Festival Panen' },
-];
-
-// Tata letak (koordinat kanvas 1280x800).
+// Tata letak layar 1280x800.
 export const LAYOUT = {
-  hud: { x: 0, y: 0, w: 1280, h: 56 },
-  calendar: { x: 24, y: 62, w: 1232, h: 36 },
-  beds: { x: 24, y: 112, w: 712, h: 448, cols: 6, bedW: 112, bedH: 140, gapX: 8, gapY: 8 },
-  path: { x: 24, y: 566, w: 712, h: 78 },
-  panel: { x: 760, y: 112, w: 496, h: 532 },
-  bottom: { x: 24, y: 656, w: 1232, h: 132 },
+  hudH: 64,
+  bedsX: 16,
+  bedsY: 76,
+  bedW: 148,
+  bedH: 118,
+  bedGapX: 8,
+  bedGapY: 12,
+  panelX: 956,
+  panelW: 308,
+  bottomY: 596,
 };
 
-export function cropById(id) {
-  return CROPS.find((c) => c.id === id);
-}
+// Kaleng penyiram: level 0 Tembaga (+3 lembap), 1 Perak (+4), 2 Emas (+5).
+export const CANS = [
+  { name: 'Kaleng Tembaga', power: 3, cost: 0 },
+  { name: 'Kaleng Perak', power: 4, cost: 120 },
+  { name: 'Kaleng Emas', power: 5, cost: 300 },
+];
 
-export function seasonOf(day) {
-  return Math.min(2, Math.floor((day - 1) / 7));
-}
-
-export function seasonBonusCrop(day) {
-  return SEASONS[seasonOf(day)].bonusCrop;
-}
+export const MAX_MOISTURE = 4;
+export const MAX_FERTILITY = 2;

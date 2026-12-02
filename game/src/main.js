@@ -1,295 +1,98 @@
-// Boot dan loop utama: layar judul, main, jeda, menang/kalah.
-// ?seed=N menetapkan dunia. ?shot=start|day3|harvest|festival (dengan &seed=N)
-// menggelar adegan itu, menggambarnya dua kali, lalu menandai window.__shotReady.
-// ?autoplay=win|idle memainkan seluruh permainan sekaligus (untuk uji menang/kalah)
-// dan menaruh hasilnya di window.__autoplayResult.
-
-import { BEST_KEY, CROPS, STEP } from './config.js';
-import { createRandom } from './random.js';
-import { createAudio } from './audio.js';
-import {
-  applyCompost, autoPlayFull, autoPlayIdle, buyCan, buyExpansion, createGarden,
-  endDay, fulfillOrder, harvest, plant, removePest, sellAll, sellCrop, water,
-} from './garden.js';
-import {
-  ACTION_CONFIRM, ACTION_MUTE, ACTION_PAUSE, ACTION_RESTART, ACTION_SEED_BASE,
-  ACTION_TOOL_COMPOST, ACTION_TOOL_HARVEST, ACTION_TOOL_PLANT, ACTION_TOOL_WATER,
-  createInput, inRect,
-} from './input.js';
-import {
-  SCREEN_LOSE, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE, SCREEN_WIN,
-  actionRect, bedRect, createRenderer, harvestRect, orderRect, seedButtonRect,
-  shopRect, toolButtonRect,
-} from './render.js';
-import { createDemoGarden, stageShot } from './shots.js';
-
-const MAX_FRAME = 0.25;
-
-const params = new URLSearchParams(window.location.search);
-const shot = params.get('shot');
-const autoplay = params.get('autoplay');
-const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
-const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296);
+// Kebun Teras Pagi v3 — main: boot, loop gambar, mode ?shot= / ?autoplay=.
+import { W, H } from './config.js';
+import { createState, endDay } from './garden.js';
+import { drawScene } from './render.js';
+import { bindInput } from './input.js';
+import { stageShot, runAutoplay } from './shots.js';
+import { initAudio, setAudioEnabled, sfx } from './audio.js';
 
 const canvas = document.getElementById('game');
-const status = document.getElementById('status');
-canvas.width = 1280;
-canvas.height = 800;
-const audio = createAudio();
-const renderer = createRenderer(canvas);
-let garden = createDemoGarden(createRandom(seed));
-// Hook uji (bukan bagian permainan): alat uji membaca state lewat ini.
-window.__game = { state: () => garden.state };
+const ctx = canvas.getContext('2d');
+const params = new URLSearchParams(window.location.search);
+const seed = parseInt(params.get('seed') || '7', 10) || 7;
 
-function readBest() {
+let state = createState(seed);
+try {
+  state.best = parseInt(window.localStorage.getItem('terasPagiBest') || '0', 10) || 0;
+} catch { state.best = 0; }
+
+function saveBest() {
   try {
-    return Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
-  } catch {
-    return 0;
-  }
+    window.localStorage.setItem('terasPagiBest', String(state.best));
+  } catch { /* storage boleh gagal */ }
 }
 
-function saveBest(value) {
-  try {
-    window.localStorage.setItem(BEST_KEY, String(value));
-  } catch {
-    // Storage mati (jendela privat): rekor hanya bertahan kunjungan ini.
-  }
-}
+const hooks = {
+  start() {
+    initAudio();
+    state.screen = 'play';
+    state.paused = false;
+    sfx('click');
+  },
+  restart() {
+    const keepBest = state.best;
+    state = createState(seed);
+    state.best = keepBest;
+    state.screen = 'play';
+    sfx('click');
+  },
+  onOver(won) {
+    state.best = Math.max(state.best, state.coins);
+    saveBest();
+    sfx(won ? 'win' : 'lose');
+  },
+  onMute(muted) {
+    setAudioEnabled(!muted);
+  },
+};
 
-function runShot(name) {
-  // Adegan selalu mulai dari taman segar (bukan taman demo layar judul).
-  garden = createGarden(createRandom(seed));
-  window.__game = { state: () => garden.state };
-  const scene = stageShot(name, garden);
-  const best = Math.max(readBest(), garden.state.coins);
-  let painted = 0;
-  function paint() {
-    renderer.draw(garden.state, scene.screen, best, {
-      t: 1.0, selectedSeed: 'bayam', selectedTool: 'plant', selectedBed: 0,
-    });
-    painted += 1;
-    if (painted < 2) requestAnimationFrame(paint);
-    else {
-      window.__shotReady = true;
-      window.__shotResult = { ok: true, screen: scene.screen, day: garden.state.day, coins: garden.state.coins };
-    }
-  }
-  requestAnimationFrame(paint);
-}
+bindInput(canvas, state, hooks);
 
-function runAutoplay(mode) {
-  // Selalu dari taman segar (bukan taman demo layar judul).
-  garden = createGarden(createRandom(seed));
-  window.__game = { state: () => garden.state };
-  const result = mode === 'idle' ? autoPlayIdle(garden) : autoPlayFull(garden);
-  const s = garden.state;
-  window.__autoplayResult = {
-    result, coins: s.coins, day: s.day, harvested: s.stats.harvested,
-    ordersDone: s.stats.ordersDone, earned: s.stats.earned,
-  };
-  const screen = result === 'win' ? SCREEN_WIN : SCREEN_LOSE;
-  const best = Math.max(readBest(), s.coins);
-  renderer.draw(s, screen, best, { t: 1.0, selectedSeed: 'bayam', selectedTool: 'plant', selectedBed: -1 });
-  window.__shotReady = true;
+// Pasang ukuran canvas + skala CSS menjaga rasio 1280:800.
+function fit() {
+  const scale = Math.min(window.innerWidth / W, window.innerHeight / H);
+  canvas.style.width = `${Math.floor(W * scale)}px`;
+  canvas.style.height = `${Math.floor(H * scale)}px`;
 }
+window.addEventListener('resize', fit);
+fit();
 
-function runGame() {
-  const input = createInput(canvas);
-  let screen = SCREEN_TITLE;
-  let best = readBest();
-  let selectedSeed = 'bayam';
-  let selectedTool = 'plant';
-  let selectedBed = -1;
+const shot = params.get('shot');
+const auto = params.get('autoplay');
+
+if (shot) {
+  // Mode screenshot: jalankan adegan, gambar SATU frame dengan jam animasi tetap.
+  const staged = stageShot(shot, state);
+  state = staged.state;
+  state.screen = staged.screen;
+  state.best = staged.best;
+  state.frame = 60;
+  state.toast = '';
+  state.toastUntil = 0;
+  for (const p of state.particles) p.t = 20;
+  drawScene(ctx, state, 60);
+  window.__shotResult = { ok: true, shot, screen: staged.screen, day: state.day, coins: state.coins, result: staged.result || null };
+} else if (auto) {
+  // Mode autoplay: mainkan sampai selesai, gambar frame akhir.
+  state.screen = 'play';
+  const result = runAutoplay(state, auto === 'win' ? 'win' : 'idle');
+  state.frame = 60;
+  drawScene(ctx, state, 60);
+  window.__shotResult = { ok: true, autoplay: auto, ...result };
+} else {
+  // Mode interaktif.
   let last = performance.now();
-
-  function announce(message) {
-    status.textContent = message;
-  }
-
-  function startGame() {
-    garden = createGarden(createRandom(seed));
-    window.__game = { state: () => garden.state };
-    screen = SCREEN_PLAY;
-    selectedSeed = 'bayam';
-    selectedTool = 'plant';
-    selectedBed = -1;
-    audio.day();
-    announce('Bermain. Tanam benih, siram, panen sebelum Festival Panen hari 21.');
-  }
-
-  function finishDay(result) {
-    if (result === 'win' || result === 'lose') {
-      screen = result === 'win' ? SCREEN_WIN : SCREEN_LOSE;
-      if (garden.state.coins > best) {
-        best = garden.state.coins;
-        saveBest(best);
-      }
-      if (result === 'win') audio.win();
-      else audio.lose();
-      announce(result === 'win' ? `Menang! ${garden.state.coins} koin.` : `Kalah. ${garden.state.coins} koin.`);
-    } else {
-      audio.day();
-    }
-  }
-
-  function applyToolToBed(index) {
-    const s = garden.state;
-    const bed = s.beds[index];
-    if (!bed) return;
-    if (bed.pest) {
-      if (removePest(garden, index)) audio.pest();
-      return;
-    }
-    if (selectedTool === 'plant') {
-      if (plant(garden, index, selectedSeed)) audio.plant();
-    } else if (selectedTool === 'water') {
-      if (water(garden, index)) audio.water();
-    } else if (selectedTool === 'harvest') {
-      if (harvest(garden, index)) {
-        audio.harvest();
-        audio.coin();
-      }
-    } else if (selectedTool === 'compost') {
-      if (applyCompost(garden, index)) audio.plant();
-    }
-  }
-
-  function handleClick(x, y) {
-    const s = garden.state;
-    if (screen === SCREEN_TITLE) {
-      startGame();
-      return;
-    }
-    if (screen === SCREEN_WIN || screen === SCREEN_LOSE) {
-      if (inRect(x, y, actionRect('restart'))) startGame();
-      return;
-    }
-    if (screen === SCREEN_PAUSED) {
-      screen = SCREEN_PLAY;
-      return;
-    }
-    // Layar main.
-    if (inRect(x, y, actionRect('endDay'))) {
-      finishDay(endDay(garden));
-      return;
-    }
-    if (inRect(x, y, actionRect('sellAll'))) {
-      if (sellAll(garden)) audio.coin();
-      return;
-    }
-    if (inRect(x, y, shopRect('can'))) {
-      if (buyCan(garden)) audio.coin();
-      return;
-    }
-    if (inRect(x, y, shopRect('expansion'))) {
-      if (buyExpansion(garden)) audio.coin();
-      return;
-    }
-    for (let i = 0; i < s.orders.length; i += 1) {
-      if (inRect(x, y, orderRect(i))) {
-        if (fulfillOrder(garden, i)) audio.order();
-        return;
-      }
-    }
-    const harvestedIds = CROPS.map((c) => c.id).filter((id) => (s.harvest[id] ?? 0) > 0);
-    for (let i = 0; i < Math.min(4, harvestedIds.length); i += 1) {
-      if (inRect(x, y, harvestRect(i))) {
-        if (sellCrop(garden, harvestedIds[i])) audio.coin();
-        return;
-      }
-    }
-    for (let i = 0; i < CROPS.length; i += 1) {
-      if (inRect(x, y, seedButtonRect(i))) {
-        selectedSeed = CROPS[i].id;
-        selectedTool = 'plant';
-        audio.click();
-        return;
-      }
-    }
-    for (let i = 0; i < 4; i += 1) {
-      if (inRect(x, y, toolButtonRect(i))) {
-        selectedTool = ['plant', 'water', 'harvest', 'compost'][i];
-        audio.click();
-        return;
-      }
-    }
-    for (let i = 0; i < 18; i += 1) {
-      if (inRect(x, y, bedRect(i))) {
-        selectedBed = i;
-        applyToolToBed(i);
-        return;
-      }
-    }
-    selectedBed = -1;
-  }
-
-  function handleActions() {
-    const actions = input.takeActions();
-    if (actions & ACTION_MUTE) {
-      const muted = audio.toggleMute();
-      announce(muted ? 'Suara mati.' : 'Suara hidup.');
-    }
-    if (screen === SCREEN_TITLE) {
-      if (actions & (ACTION_CONFIRM | ACTION_RESTART)) startGame();
-      return;
-    }
-    if (screen === SCREEN_WIN || screen === SCREEN_LOSE) {
-      if (actions & (ACTION_CONFIRM | ACTION_RESTART)) startGame();
-      return;
-    }
-    if (actions & ACTION_PAUSE) {
-      screen = screen === SCREEN_PAUSED ? SCREEN_PLAY : SCREEN_PAUSED;
-      announce(screen === SCREEN_PAUSED ? 'Jeda.' : 'Bermain.');
-      return;
-    }
-    if (screen === SCREEN_PAUSED) {
-      if (actions & ACTION_CONFIRM) screen = SCREEN_PLAY;
-      return;
-    }
-    if (actions & ACTION_CONFIRM) {
-      finishDay(endDay(garden));
-      return;
-    }
-    if (actions & ACTION_RESTART) {
-      startGame();
-      return;
-    }
-    if (actions & ACTION_TOOL_PLANT) selectedTool = 'plant';
-    else if (actions & ACTION_TOOL_WATER) selectedTool = 'water';
-    else if (actions & ACTION_TOOL_HARVEST) selectedTool = 'harvest';
-    else if (actions & ACTION_TOOL_COMPOST) selectedTool = 'compost';
-    for (let i = 0; i < 8; i += 1) {
-      if (actions & (ACTION_SEED_BASE << i)) {
-        selectedSeed = CROPS[i].id;
-        selectedTool = 'plant';
-      }
-    }
-  }
-
-  function frame(now) {
-    requestAnimationFrame(frame);
-    const dt = Math.min((now - last) / 1000, MAX_FRAME);
+  function loop(now) {
+    const dt = now - last;
     last = now;
-    const t = now / 1000;
-    handleActions();
-    for (const click of input.takeClicks()) handleClick(click.x, click.y);
-    renderer.draw(garden.state, screen, best, {
-      t, selectedSeed, selectedTool, selectedBed,
-    });
-  }
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Jeda.');
+    if (!state.paused && state.screen === 'play') {
+      state.frame += 1;
+      for (const p of state.particles) p.t += 1;
     }
-  });
-
-  announce('Kebun Senja. Tekan Spasi atau klik untuk mulai.');
-  requestAnimationFrame(frame);
+    drawScene(ctx, state, state.frame);
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
 }
 
-if (shot) runShot(shot);
-else if (autoplay) runAutoplay(autoplay);
-else runGame();
+window.__game = { get state() { return state; }, seed };
